@@ -1,15 +1,45 @@
 """Seek bar and transport controls (frame stepping, speed in %, volume, zoom)."""
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QDoubleSpinBox, QHBoxLayout, QLabel, QMenu, QSizePolicy, QSlider,
                                QToolButton, QVBoxLayout, QWidget)
 
-from . import theme
+from . import access, theme
 from .project import fmt_timecode
 
 SPEED_PRESETS = [5, 10, 25, 33.33, 50, 75, 90, 100, 110, 125, 150, 175, 200, 300, 400, 800, 1600]
+
+
+class _SeekKeys(QSlider):
+    """The seek bar for the keyboard and for screen readers; the mouse goes past it."""
+
+    def __init__(self, bar: "SeekBar"):
+        super().__init__(Qt.Horizontal, bar)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAccessibleName("Position in the video, in seconds")
+        self.setSingleStep(5)
+        self.setPageStep(60)
+        self.valueChanged.connect(lambda t: bar.seekRequested.emit(float(t), True))
+
+    def paintEvent(self, _e):
+        if self.hasFocus():
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(QPen(QColor(theme.ACCENT if theme.HIGH else "#f4f4f6"), 2))
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 5, 5)
+            p.end()
+
+    def follow(self, pos: float, duration: float, playing: bool):
+        if self.hasFocus() and playing and abs(self.value() - int(pos)) < 4:
+            return  # a screen reader would read out every second
+        if (self.value(), self.maximum()) != (int(pos), int(duration)):
+            self.blockSignals(True)
+            self.setRange(0, int(duration))
+            self.setValue(int(pos))
+            self.blockSignals(False)
 
 
 class SeekBar(QWidget):
@@ -34,12 +64,19 @@ class SeekBar(QWidget):
         self._dragging = False
         self.font_ = QFont("Consolas")
         self.font_.setPixelSize(11)
+        self.keys = _SeekKeys(self)
+        self._moved = 0.0
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.keys.setGeometry(self.rect())
 
     def set_state(self, pos=None, duration=None):
         if duration is not None:
             self.duration = max(0.0, duration)
         if pos is not None:
-            self.pos = pos
+            self._moved, self.pos = pos - self.pos, pos
+        self.keys.follow(self.pos, self.duration, 0 < self._moved < 1)
         self.update()
 
     def _bar(self) -> QRectF:
@@ -63,7 +100,7 @@ class SeekBar(QWidget):
         b = self._bar()
         path = QPainterPath()
         path.addRoundedRect(b, 3, 3)
-        p.fillPath(path, QColor("#34343a"))
+        p.fillPath(path, QColor("#8c8c8c" if theme.HIGH else "#34343a"))
         if self.duration > 0:
             if self.mark_in is not None or self.mark_out is not None:
                 a = self._t_to_x(self.mark_in or 0.0)
@@ -176,6 +213,8 @@ class TransportBar(QWidget):
     fullscreen = Signal()
     infoToggled = Signal(bool)
     timeFormatToggled = Signal()
+    queueToggled = Signal()
+    movieRequested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -189,11 +228,11 @@ class TransportBar(QWidget):
         lay.addLayout(row)
 
         B = theme.icon_button
-        self.btn_start = B("prev", "Go to start (Home)")
+        self.btn_start = theme.edge_button(False, "Go to start (Home)")
         self.btn_back = B("step_back", "Previous frame (←)   ·   Shift+← = 1 s back")
         self.btn_play = B("play", "Play / Pause (Space, K)", 18)
         self.btn_fwd = B("step_fwd", "Next frame (→)   ·   Shift+→ = 1 s forward")
-        self.btn_end = B("next", "Go to end (End)")
+        self.btn_end = theme.edge_button(True, "Go to end (End)")
         for b in (self.btn_start, self.btn_back, self.btn_play, self.btn_fwd, self.btn_end):
             row.addWidget(b)
         self.btn_start.clicked.connect(self.goStart)
@@ -233,6 +272,8 @@ class TransportBar(QWidget):
         lbl = QLabel("Speed")
         lbl.setProperty("dim", True)
         row.addWidget(lbl)
+        self.lbl_speed = lbl
+        self.row = row
         self.speed = SpeedBox()
         self.speed.valueChanged.connect(lambda v: self.speedChanged.emit(v / 100.0))
         row.addWidget(self.speed)
@@ -282,19 +323,83 @@ class TransportBar(QWidget):
         self.btn_peep.toggled.connect(self.pixelPeepToggled)
         row.addSpacing(8)
 
+        self.btn_cc = QToolButton(text="CC")
+        self.btn_cc.setFocusPolicy(Qt.NoFocus)
+        self.btn_cc.setToolTip("Subtitles and captions (C turns them on and off)")
+        self.btn_cc.setPopupMode(QToolButton.InstantPopup)
+        self.btn_cc.setCheckable(True)
+        row.addWidget(self.btn_cc)
         self.btn_snap = B("camera", "Save current frame as lossless PNG (Ctrl+Shift+S)")
         self.btn_info = B("info", "Media info (Ctrl+I)", checkable=True)
+        self.btn_queue = B("playlist", "Queue (Q)")
+        self.btn_movie = B("movie", "Movie mode (T)")
         self.btn_full = B("fullscreen", "Fullscreen (F / double-click)")
-        for b in (self.btn_snap, self.btn_info, self.btn_full):
+        for b in (self.btn_snap, self.btn_info, self.btn_queue, self.btn_movie, self.btn_full):
             row.addWidget(b)
+        self.btn_queue.clicked.connect(self.queueToggled)
+        self.btn_movie.clicked.connect(self.movieRequested)
+        # what gives way first in a narrow window (all of it stays reachable by menu and keyboard)
+        self._spare = [[self.btn_info, self.btn_snap], [self.btn_zoom_out, self.lbl_zoom, self.btn_zoom_in, self.btn_fit,
+                       self.btn_100, self.btn_peep], [self.lbl_speed], [self.btn_in, self.btn_out, self.btn_loop],
+                       [self.btn_start, self.btn_end], [self.speed, self.btn_speed_menu]]
+        self._fitted = 0         # the width it was last arranged for
+        self._fitting = False
+        self._refit = QTimer(self, singleShot=True, interval=0, timeout=self._fit)
         self.btn_snap.clicked.connect(self.snapshot)
         self.btn_info.toggled.connect(self.infoToggled)
         self.btn_full.clicked.connect(self.fullscreen)
+        for w, name in ((self.vol, "Volume"), (self.speed, "Speed in percent"), (self.btn_speed_menu, "Speed presets"),
+                        (self.btn_in, "Mark In"), (self.btn_out, "Mark Out"), (self.btn_100, "Actual pixels"),
+                        (self.btn_cc, "Subtitles and captions"), (self.seek, "Position in the video")):
+            w.setAccessibleName(name)
+        self.vol.setSingleStep(5)
+        access.make_keyboard(self)
 
     def set_playing(self, playing: bool):
+        self.btn_play.setAccessibleName("Pause" if playing else "Play")
         theme.set_button_icon(self.btn_play, "pause" if playing else "play")
 
+    def minimumSizeHint(self):
+        return QSize(560, super().minimumSizeHint().height())
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.width() != self._fitted:
+            self._fit()
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if e.type() in (QEvent.StyleChange, QEvent.FontChange) and getattr(self, "_fitted", 0):
+            self._refit.start()
+
+    def _fit(self):
+        if self._fitting:  # showing and hiding changes the bar's height, which comes back here in the middle of it
+            return
+        self._fitting = True
+        try:
+            self._fitted = self.width()
+            for n in range(len(self._spare) + 1):
+                for k, group in enumerate(self._spare):
+                    for w in group:
+                        w.setVisible(k >= n)
+                self.row.invalidate()
+                if self.row.minimumSize().width() <= self._fitted - 16:
+                    break
+        finally:
+            self._fitting = False
+        if self.width() != self._fitted:
+            self._refit.start()
+
+    def set_queue(self, n: int):
+        self.btn_queue.setAccessibleName(f"Queue, {n} videos" if n else "Queue")
+        self.btn_queue.setToolTip(f"Queue: {n} video{'' if n == 1 else 's'} (Q)" if n else "Queue (Q)")
+        self.btn_queue.setStyleSheet(f"color: {theme.ACCENT};" if n else "")
+
+    def set_subtitles(self, on: bool):
+        self.btn_cc.setChecked(on)
+
     def set_muted(self, muted: bool):
+        self.btn_mute.setAccessibleName("Sound on" if muted else "Mute")
         theme.set_button_icon(self.btn_mute, "mute" if muted else "volume")
 
     def set_speed_pct(self, pct: float):

@@ -43,7 +43,8 @@ class TimelineView(QWidget):
         self.selected: int | None = None
         self.setMouseTracking(True)
         self.setAcceptDrops(True)
-        self.setFocusPolicy(Qt.ClickFocus)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAccessibleName("Timeline")
         self.setMinimumHeight(self.RULER_H + self.V_H + self.A_H + 3 * self.PAD + 6)
         self._mode = None
         self._press_x = 0.0
@@ -107,7 +108,7 @@ class TimelineView(QWidget):
         self.update()
 
     def set_playhead(self, t: float, follow: bool = True):
-        self.playhead = max(0.0, t)
+        self.playhead = max(0.0, min(t, 1e8)) if t == t else 0.0
         if follow:
             x = self.t2x(self.playhead)
             if x > self.width() - 20 or x < self.HEAD_W:
@@ -596,10 +597,12 @@ class TimelinePanel(QWidget):
         v = self.view
         total = v.tl.duration + v.visible_secs() * 0.5
         mx = max(0.0, total - v.visible_secs())
+        def ms(x: float) -> int:
+            return int(max(0.0, min(x * 1000, 2 ** 31 - 1)))
         self._sb_lock = True
-        self.sb.setRange(0, int(mx * 1000))
-        self.sb.setPageStep(int(v.visible_secs() * 1000))
-        self.sb.setValue(int(v.scroll * 1000))
+        self.sb.setRange(0, ms(mx))
+        self.sb.setPageStep(ms(v.visible_secs()))
+        self.sb.setValue(ms(v.scroll))
         self._sb_lock = False
 
     def _on_sb(self, val):

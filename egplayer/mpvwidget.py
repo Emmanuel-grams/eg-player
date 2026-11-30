@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes
 import math
+import os
 import time
 
 import mpv
@@ -10,6 +11,9 @@ from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QApplication, QWidget
+
+from .flash import FlashGuard
+from .glow import Glow
 
 # ------------------------------------------------------------------------------------------------
 # OpenGL function loader for mpv (WGL first, then the GL 1.1 exports of opengl32.dll)
@@ -45,6 +49,15 @@ MIN_ZOOM_PCT = 5.0
 MAX_ZOOM_PCT = 6400.0
 
 
+LONGEST = 1e8  # seconds
+
+
+def seconds(x) -> float:
+    """A time as damaged files may claim it: never too large for Qt's whole numbers, never "not a number"."""
+    x = float(x or 0.0)
+    return max(-LONGEST, min(LONGEST, x)) if x == x else 0.0
+
+
 class MpvWidget(QOpenGLWidget):
     # internal cross-thread signals
     _sigRender = Signal()
@@ -61,6 +74,10 @@ class MpvWidget(QOpenGLWidget):
     fileLoaded = Signal(str)
     fileEnded = Signal(int, str)
     videoParamsChanged = Signal()
+    tracksChanged = Signal()
+    audioChanged = Signal()
+    subText = Signal(str)
+    pausedOutside = Signal(bool)  # mpv paused or went on without being asked
     seekFinished = Signal()
     viewChanged = Signal()
     doubleClicked = Signal()
@@ -105,6 +122,7 @@ class MpvWidget(QOpenGLWidget):
             volume_max="200",
             image_display_duration="inf",
             sub_auto="fuzzy",
+            reset_on_next_file="sub-delay,audio-delay",
         )
         for k, v in QUALITY[self.quality].items():
             opts[k.replace("-", "_")] = v
@@ -115,6 +133,7 @@ class MpvWidget(QOpenGLWidget):
         self.time_pos = 0.0
         self.duration = 0.0
         self.paused = True
+        self.want_paused = False  # what was asked for; mpv also pauses by itself at the end of a file
         self.speed = 1.0
         self.volume = 100.0
         self.muted = False
@@ -124,6 +143,13 @@ class MpvWidget(QOpenGLWidget):
         self.vparams: dict = {}
         self.voparams: dict = {}
         self.hwdec_current = ""
+
+        self.filled = False  # the film covers the whole window (panscan)
+        self._glow = None
+        self._glow_strength = 0.0
+        self._guard = None
+        self._guard_on = False
+        self._reporting = False
 
         # view state
         self.zoom_log2 = 0.0
@@ -150,12 +176,15 @@ class MpvWidget(QOpenGLWidget):
         # frame cache for pixel read-out
         self._frame = None  # (time, w, h, stride, bytes)
 
+        self._outside_timer = QTimer(self, singleShot=True, interval=200, timeout=self._check_outside)
+        self._guard_timer = QTimer(self, singleShot=True, interval=45, timeout=self.update)
         self._sigRender.connect(self._on_render_request, Qt.QueuedConnection)
         self._sigProp.connect(self._on_prop, Qt.QueuedConnection)
         self._sigEvent.connect(self._on_event, Qt.QueuedConnection)
         for name in ("time-pos", "duration", "pause", "speed", "volume", "mute", "eof-reached",
                      "video-params", "video-out-params", "container-fps", "estimated-vf-fps",
-                     "path", "hwdec-current"):
+                     "path", "hwdec-current", "sid", "sub-visibility",
+                     "audio-params", "sub-text"):
             self.m.observe_property(name, self._observer)
         self.m.register_event_callback(self._mpv_event)
 
@@ -183,17 +212,21 @@ class MpvWidget(QOpenGLWidget):
 
     # ------------------------------------------------------------------ GUI-thread dispatch
     def _on_prop(self, name, value):
+        if self._closed:
+            return
         if name == "time-pos":
             if value is not None:
-                self.time_pos = float(value)
+                self.time_pos = seconds(value)
                 self.timeChanged.emit(self.time_pos)
                 if self.paused and self.pixel_peep:
                     self.overlay.update()
         elif name == "duration":
-            self.duration = float(value or 0.0)
+            self.duration = max(0.0, seconds(value))
             self.durationChanged.emit(self.duration)
         elif name == "pause":
             self.paused = bool(value)
+            if self.paused != self.want_paused:
+                self._outside_timer.start()
             self.pauseChanged.emit(self.paused)
         elif name == "speed":
             self.speed = float(value or 1.0)
@@ -228,8 +261,16 @@ class MpvWidget(QOpenGLWidget):
         elif name == "hwdec-current":
             self.hwdec_current = value or ""
             self.videoParamsChanged.emit()
+        elif name in ("sid", "sub-visibility"):
+            self.tracksChanged.emit()
+        elif name == "audio-params":
+            self.audioChanged.emit()
+        elif name == "sub-text":
+            self.subText.emit(value or "")
 
     def _on_event(self, eid, data):
+        if self._closed:
+            return
         if eid == mpv.MpvEventID.PLAYBACK_RESTART:
             self._frame = None
             self._seek_busy = False
@@ -272,8 +313,48 @@ class MpvWidget(QOpenGLWidget):
         if self.ctx is None or self._closed:
             return
         w, h = self._phys_size()
-        self.ctx.render(flip_y=True, block_for_target_time=False,
-                        opengl_fbo={"w": w, "h": h, "fbo": self.defaultFramebufferObject()})
+        fbo = self.defaultFramebufferObject()
+        self.ctx.render(flip_y=True, block_for_target_time=False, opengl_fbo={"w": w, "h": h, "fbo": fbo})
+        if self._glow_strength > 0 and self.vparams.get("w"):
+            if self._glow is None:
+                self._glow = Glow(_get_proc_address)
+            r = self.video_rect()
+            if not self.filled:
+                try:
+                    self._glow.paint(fbo, w, h, (r.left(), r.top(), r.width(), r.height()), self._glow_strength)
+                except Exception:  # graphics trouble: the video goes on without
+                    self._glow.ok = False
+        if self._guard_on and self.vparams.get("w"):
+            if self._guard is None:
+                self._guard = FlashGuard(_get_proc_address)
+            try:
+                self._guard.paint(fbo, w, h)
+            except Exception:
+                self._guard.ok = False
+            if self._guard.level > 0 and not self._guard_timer.isActive():
+                self._guard_timer.start()  # it fades out even when no new pictures come
+
+    def set_flash_guard(self, on: bool):
+        if on != self._guard_on:
+            self._guard_on = on
+            self.update()
+
+    def set_glow(self, strength: float):
+        if strength != self._glow_strength:
+            if strength and not self._glow_strength and self._glow is not None:
+                self._glow.reset()
+            self._glow_strength = strength
+            self.update()
+
+    def keep_reporting_swaps(self):
+        """Tells mpv when the screen was refreshed; once begun, it must go on."""
+        if not self._reporting:
+            self._reporting = True
+            self.frameSwapped.connect(self._report_swap)
+
+    def _report_swap(self):
+        if self.ctx is not None and not self._closed:
+            self.ctx.report_swap()
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -351,6 +432,7 @@ class MpvWidget(QOpenGLWidget):
             opts["start"] = f"{start:.6f}"
         if pause is not None:
             opts["pause"] = "yes" if pause else "no"
+            self.want_paused = pause
         try:
             self.m.loadfile(path, "replace", **opts)
         except Exception as e:
@@ -370,7 +452,15 @@ class MpvWidget(QOpenGLWidget):
         self.durationChanged.emit(0.0)
         self.timeChanged.emit(0.0)
 
+    def _check_outside(self):
+        """mpv isn't as it was asked to be (or a file ended, or answers are still on their way)."""
+        now = self.prop("pause")
+        if now is not None and now != self.want_paused and self.has_file and not self.prop("eof-reached", False):
+            self.want_paused = bool(now)
+            self.pausedOutside.emit(bool(now))
+
     def set_paused(self, p: bool):
+        self.want_paused = p
         if not p and self.eof and self.duration and self.time_pos >= self.duration - 0.05:
             self.seek(0.0)
         self.set_prop("pause", "yes" if p else "no")
@@ -415,6 +505,7 @@ class MpvWidget(QOpenGLWidget):
     def frame_step(self, n: int = 1):
         if not self.has_file:
             return
+        self.want_paused = True
         if n == 1:
             self.cmd("frame-step")
         elif n == -1:
@@ -422,6 +513,34 @@ class MpvWidget(QOpenGLWidget):
         else:
             self.set_prop("pause", "yes")
             self.seek(self.time_pos + n / self.frame_rate())
+
+    # ---- audio / subtitle tracks
+    def tracks(self, kind: str) -> list[dict]:
+        return [t for t in (self.prop("track-list") or []) if t.get("type") == kind]
+
+    def subtitle_track(self, file: str) -> dict | None:
+        """The track of an external subtitle file."""
+        want = os.path.normcase(os.path.abspath(file))
+        for t in self.tracks("sub"):
+            f = t.get("external-filename")
+            if f and os.path.normcase(os.path.abspath(f)) == want:
+                return t
+        return None
+
+    def add_subtitle(self, file: str, title: str = "", lang: str = "", select: bool = True) -> bool:
+        t = self.subtitle_track(file)
+        if t is not None:
+            if select or t.get("selected"):  # reloading also selects it
+                self.cmd("sub-reload", str(t["id"]))
+            return True
+        args = [file, "select" if select else "auto"]
+        if title:
+            args.append(title)
+            if lang:
+                args.append(lang)
+        self.last_error = ""
+        self.cmd("sub-add", *args)
+        return self.subtitle_track(file) is not None
 
     def set_speed(self, s: float):
         self.set_prop("speed", f"{max(0.01, min(100.0, s)):.6f}")
@@ -731,6 +850,7 @@ class ViewerOverlay(QWidget):
         self.setAttribute(Qt.WA_NoSystemBackground)
         self.setAutoFillBackground(False)
         self.title = ""
+        self.quiet = False  # movie mode: no badges over the picture
         self.info_text = ""
         self.show_grid = True
         self._osd = ""
@@ -750,7 +870,12 @@ class ViewerOverlay(QWidget):
         self._badge_until = time.monotonic() + 1.6
         self._osd_timer.start(1700)
 
+    said = Signal(str)
+    patience = 1.0  # messages stay this much longer
+
     def osd(self, text: str, seconds: float = 1.2):
+        self.said.emit(text)
+        seconds *= self.patience
         self._osd = text
         self._osd_until = time.monotonic() + seconds
         self._osd_timer.start(int(seconds * 1000) + 60)
@@ -800,7 +925,7 @@ class ViewerOverlay(QWidget):
                 p.setRenderHint(QPainter.Antialiasing, True)
 
         # --- title badge ------------------------------------------------------------------------
-        if self.title:
+        if self.title and not self.quiet:
             p.setFont(self.ui)
             fm = QFontMetricsF(self.ui)
             tw = min(fm.horizontalAdvance(self.title) + 18, W - 20)
@@ -818,7 +943,7 @@ class ViewerOverlay(QWidget):
             badges.append(f"{v.speed * 100:g}% speed")
         if v.pixel_peep:
             badges.append("PIXEL PEEP")
-        if badges:
+        if badges and not self.quiet:
             p.setFont(self.ui)
             fm = QFontMetricsF(self.ui)
             txt = "   ".join(badges)
@@ -830,7 +955,7 @@ class ViewerOverlay(QWidget):
 
         # --- pixel read-out ---------------------------------------------------------------------
         hp = v.hover_pos
-        if hp is not None and v.has_video and (v.pixel_peep or v.zoom_percent() > 100.5):
+        if hp is not None and not self.quiet and v.has_video and (v.pixel_peep or v.zoom_percent() > 100.5):
             sp = v.source_pixel_at(hp)
             if sp is not None:
                 txt = f"X {sp[0]:>5}   Y {sp[1]:>5}"

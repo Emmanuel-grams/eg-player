@@ -22,7 +22,23 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
     $out = "$root\dist\EGPlayer"
     New-Item -ItemType Directory -Force "$out\bin" | Out-Null
-    Copy-Item "$root\bin\*" "$out\bin" -Force
+    # Windows' media controls (C, compiled with Zig)
+    & $py -m ziglang cc -target x86_64-windows-gnu -O2 -Wall -s -shared -o "$root\build\egmedia.dll" `
+        "$root\shell\egmedia.c" "$root\build\egmedia.rc" -lole32 -luser32
+    if ($LASTEXITCODE -ne 0) { throw "compiling egmedia.dll failed - run setup.ps1 to install ziglang" }
+    Copy-Item "$root\bin\*" "$out\bin" -Recurse -Force
+    Copy-Item "$root\build\egmedia.dll" "$out\bin" -Force
+    try { Copy-Item "$root\build\egmedia.dll" "$root\bin" -Force } catch { Write-Host "bin\egmedia.dll is in use and stays as it is" }
+    # automatic captions: the speech engine needs Microsoft's C++ runtime, which a fresh PC may not have
+    if (-not (Test-Path "$out\bin\whisper\whisper-cli.exe")) { throw "bin\whisper missing - run setup.ps1 first." }
+    foreach ($dll in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll") {
+        $src = "$env:SystemRoot\System32\$dll"
+        if (-not (Test-Path $src)) { throw "$dll missing - install Microsoft's Visual C++ Redistributable (x64)." }
+        $sig = Get-AuthenticodeSignature $src
+        if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw "$src isn't signed by Microsoft" }
+        Copy-Item $src "$out\bin\whisper" -Force
+    }
+    Copy-Item "$root\tools\whisper-licenses.txt" "$out\bin\whisper\LICENSES.txt" -Force
     # Explorer thumbnail DLL (C, compiled with Zig). The version in its name lets an update install a new
     # one while Explorer still has the old one loaded.
     New-Item -ItemType Directory -Force "$out\shell" | Out-Null

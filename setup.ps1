@@ -1,6 +1,7 @@
 # Sets up EG Player for running from source:
 #   - creates .venv (Python 3.10+) and installs PySide6-Essentials, python-mpv, PyInstaller
-#   - downloads libmpv (shinchiro/mpv-winbuild-cmake) and FFmpeg (BtbN/FFmpeg-Builds, GPL shared) into .\bin
+#   - downloads libmpv (shinchiro/mpv-winbuild-cmake), FFmpeg (BtbN/FFmpeg-Builds, GPL shared) and, for automatic
+#     captions, whisper.cpp (ggml-org) with the Silero speech detector into .\bin
 #   - with -InstallerTools: installs Inno Setup 7, GitHub CLI and Git for the current user (used by release.ps1)
 # Usage:  powershell -ExecutionPolicy Bypass -File setup.ps1 [-InstallerTools]
 param([switch]$InstallerTools)
@@ -17,16 +18,27 @@ if (-not (Test-Path "$root\.venv\Scripts\python.exe")) {
 }
 & "$root\.venv\Scripts\python.exe" -m pip install --upgrade pip --quiet
 & "$root\.venv\Scripts\python.exe" -m pip install -r "$root\requirements.txt"
+# Windows' media controls, a small DLL of EG Player's own
+& "$root\.venv\Scripts\python.exe" -m ziglang cc -target x86_64-windows-gnu -O2 -s -shared -o "$bin\egmedia.dll" "$root\shell\egmedia.c" -lole32 -luser32
+if ($LASTEXITCODE -ne 0) { throw "compiling egmedia.dll failed" }
+Remove-Item "$bin\egmedia.lib" -ErrorAction SilentlyContinue
 
 $tmp = Join-Path $env:TEMP ("egplayer_setup_" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force $tmp | Out-Null
 $hdr = @{ "User-Agent" = "egplayer-setup" }
+# every download must match the SHA-256 GitHub publishes for it
+function Get-Asset($asset, $file) {
+    if (-not $asset) { throw "download not found" }
+    Invoke-WebRequest $asset.browser_download_url -OutFile $file -UseBasicParsing
+    $want = ("" + $asset.digest) -replace '^sha256:', ''
+    if (-not $want -or (Get-FileHash $file -Algorithm SHA256).Hash -ne $want.ToUpper()) { throw "$($asset.name) failed its SHA-256 check" }
+}
 try {
     if (-not (Test-Path "$bin\libmpv-2.dll")) {
         Write-Host "Downloading libmpv..."
         $rel = Invoke-RestMethod "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" -Headers $hdr
         $asset = $rel.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-\d{8}-git-.*\.7z$' } | Select-Object -First 1
-        Invoke-WebRequest $asset.browser_download_url -OutFile "$tmp\mpv-dev.7z"
+        Get-Asset $asset "$tmp\mpv-dev.7z"
         New-Item -ItemType Directory -Force "$tmp\mpv" | Out-Null
         tar -xf "$tmp\mpv-dev.7z" -C "$tmp\mpv"
         Copy-Item "$tmp\mpv\libmpv-2.dll" $bin
@@ -36,11 +48,30 @@ try {
         $rel = Invoke-RestMethod "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest" -Headers $hdr
         $asset = $rel.assets | Where-Object { $_.name -match '^ffmpeg-n[\d.]+-latest-win64-gpl-shared-[\d.]+\.zip$' } |
             Sort-Object name -Descending | Select-Object -First 1
-        Invoke-WebRequest $asset.browser_download_url -OutFile "$tmp\ffmpeg.zip"
+        Get-Asset $asset "$tmp\ffmpeg.zip"
         New-Item -ItemType Directory -Force "$tmp\ff" | Out-Null
         tar -xf "$tmp\ffmpeg.zip" -C "$tmp\ff"
         $ffbin = Get-ChildItem -Recurse "$tmp\ff" -Directory | Where-Object Name -eq "bin" | Select-Object -First 1
         Get-ChildItem $ffbin.FullName | Where-Object { $_.Name -ne "ffplay.exe" } | Copy-Item -Destination $bin
+    }
+    if (-not (Test-Path "$bin\whisper\whisper-cli.exe") -or -not (Test-Path "$bin\whisper\silero.bin")) {
+        Write-Host "Downloading whisper.cpp (automatic captions)..."
+        # pinned: egplayer\captions.py relies on this version's options and output
+        $files = @(
+            @{ Url = "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip"; Out = "$tmp\whisper.zip"
+               Sha = "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b" },
+            @{ Url = "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v6.2.0.bin"; Out = "$tmp\silero.bin"
+               Sha = "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987" })
+        foreach ($f in $files) {
+            Invoke-WebRequest $f.Url -OutFile $f.Out -UseBasicParsing
+            if ((Get-FileHash $f.Out -Algorithm SHA256).Hash -ne $f.Sha.ToUpper()) { throw "$($f.Url) failed its SHA-256 check" }
+        }
+        Expand-Archive "$tmp\whisper.zip" -DestinationPath "$tmp\whisper" -Force
+        New-Item -ItemType Directory -Force "$bin\whisper" | Out-Null
+        Get-ChildItem "$tmp\whisper" -Recurse -File |
+            Where-Object { $_.Name -match '^(whisper-cli\.exe|whisper\.dll|ggml(-base|-cpu-\w+)?\.dll)$' } |
+            Copy-Item -Destination "$bin\whisper" -Force
+        Copy-Item "$tmp\silero.bin" "$bin\whisper" -Force
     }
     $haveIscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
                   "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ }

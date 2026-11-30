@@ -57,9 +57,15 @@ def ffprobe_exe() -> str:
     return str(p) if p.exists() else "ffprobe"
 
 
-def cache_dir() -> Path:
+def data_dir() -> Path:
     base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    d = Path(base) / APP_ID / "cache"
+    d = Path(base) / APP_ID
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def cache_dir() -> Path:
+    d = data_dir() / "cache"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -83,6 +89,17 @@ AUDIO_EXTS = {
     "mp3", "flac", "wav", "m4a", "aac", "opus", "oga", "wma", "alac", "aiff", "aif",
     "ape", "wv", "ac3", "eac3", "dts", "mka", "mpc", "tta", "caf", "amr",
 }
+
+
+SUB_EXTS = {"srt", "ass", "ssa", "vtt", "sub", "idx", "sup", "smi", "lrc", "sbv", "scc", "mks"}
+
+
+def is_subtitle_file(path: str | os.PathLike) -> bool:
+    return Path(path).suffix.lower().lstrip(".") in SUB_EXTS
+
+
+def is_audio_file(path: str | os.PathLike) -> bool:
+    return Path(path).suffix.lower().lstrip(".") in AUDIO_EXTS
 
 
 def is_media_file(path: str | os.PathLike) -> bool:

@@ -5,28 +5,49 @@ import copy
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QLocale, QPoint, QProcess, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QPixmap
-from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QDialog, QFileDialog, QLabel, QMainWindow,
-                               QMenu, QMessageBox, QPlainTextEdit, QSplitter, QToolButton, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QDialog, QFileDialog, QInputDialog, QLabel, QMainWindow,
+                               QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSplitter, QStackedWidget, QTabBar,
+                               QToolButton, QVBoxLayout, QWidget)
 
 import time
 
-from . import fileassoc, paths, theme, updater
+from . import access, captions, fileassoc, fullscreen, paths, power, theme, updater
+from .access import Access, Speaker
+from .access_dialog import AccessDialog
+from .browser import MediaBrowser, length_text
+from .captions_dialog import CaptionsDialog, mb
+from .comfort import Dimmer, QueueStore, SkipButton, Skipper, SleepTimer, StillCard, StillWatching
+from .enhance import Applier, CropFinder, Enhance
+from .enhance_panel import EnhancePanel
 from .export_dialog import ExportDialog
 from .default_dialog import DefaultPlayerDialog
 from .update_dialog import UpdateDialog, update_source
-from .media import MediaInfo, MediaManager
+from .library import THUMB_WIDTH
+from .mediakeys import PAUSED, PLAYING, MediaControls
+from .media import MediaInfo, MediaManager, thumbnail_file
+from .movie import MovieControls, TracksPanel
 from .mpvwidget import MpvWidget
 from .panels import Inspector, MediaPool
+from .playqueue import PlayQueue, QueuePanel
+from .positions import Positions, norm
+from .segments import SegmentFinder, from_chapters
 from .project import Clip, History, Timeline, fmt_timecode, frame_of, load_project, save_project
 from .timeline import TimelinePanel
 from .transport import SPEED_PRESETS, TransportBar
+from .upnext import UpNext
 
 SHORTCUTS = """\
+MEDIA BROWSER
+  Ctrl+1 / Ctrl+2      Media browser / player
+  Enter, double-click  Play the selected video
+  Ctrl+F               Search      F5  rescan      Ctrl+wheel  thumbnail size
+  Hover a thumbnail    Preview; move along it to look through the video
+
 PLAYBACK
   Space / K            Play / pause
   ← / →                Previous / next frame (hold to repeat)
@@ -36,13 +57,33 @@ PLAYBACK
   Mouse wheel on bar   Step frames
   J / L                Shuttle reverse / forward (press again: 2×, 4×, 8×)
   Home / End           Start / end
-  Page Up / Down       Previous / next video in folder
+  Page Up / Down       Previous / next video in the list or folder
   [ / ]                Speed −10 % / +10 %
   Ctrl+[ / Ctrl+]      Speed −1 % / +1 %
   \\                    Speed back to 100 %
   M                    Mute      ↑ / ↓  volume (player) or edit points (timeline)
   I / O                Mark In / Out      Alt+I / Alt+O clear
   Ctrl+L               Loop In→Out
+
+MOVIE MODE AND QUEUE
+  T                    Movie mode      Esc  leave it      F  full screen / window
+  ← / →  in movie mode Back / forward 10 seconds      wheel, ↑ / ↓  volume
+  Tab / Shift+Tab      Through the controls      Space, Enter  press one
+  Q / E                Queue / enhancements      W  mini player
+  0 … 9                Jump to 0 … 90 % (movie mode)      J / L  10 seconds back / forward
+  , / .                One frame back / forward      S  skip intro or credits
+  Shift+N / Shift+P    Next / previous video
+
+SUBTITLES AND AUDIO TRACKS
+  C                    Subtitles on / off
+  Ctrl+Shift+U / A     Next subtitle / audio track
+  G / H                Subtitles 0.1 s earlier / later      Shift+G / H  sound
+
+ACCESSIBILITY
+  Ctrl+U               Accessibility settings: size, contrast, captions, spoken help …
+  F6 / Shift+F6        Next / previous part of the window
+  Tab / Shift+Tab      Next / previous control      Space, Enter  press      arrows  move a slider
+  Queue                Enter plays      Delete removes      Alt+↑ / Alt+↓ moves
 
 DETAIL VIEWING
   Mouse wheel          Zoom at cursor (Ctrl = fine)
@@ -76,6 +117,9 @@ class MainWindow(QMainWindow):
     def __init__(self, files: list[str] | None = None):
         super().__init__()
         self.qs = QSettings(paths.APP_ID, paths.APP_ID)
+        self.access = Access(self.qs, self)
+        self.scale = access.wanted_scale(self.qs)  # what the program was started with
+        theme.set_contrast(QApplication.instance(), self.access.high_contrast)
         self.setWindowTitle(paths.APP_NAME)
         self.resize(1440, 900)
         self.setAcceptDrops(True)
@@ -102,11 +146,58 @@ class MainWindow(QMainWindow):
         self._reverse_from = 0.0
         self._fs_restore = None
         self._edl_path = paths.temp_dir() / "timeline.edl"
+        self.positions = Positions(paths.data_dir() / "positions.json")
+        self._loaded = ""               # the file whose position the viewer is reporting
+        self._resume_note = ""
+        self.playlist: list[str] = []      # what "next video" goes through; empty: the folder
+        self._pending_subs: list[str] = []
+        self.captions = captions.CaptionManager(self)
+        self._caption_progress = 0.0
 
         # ---------------------------------------------------------------- widgets
         self.viewer = MpvWidget(hwdec=self.qs.value("hwdec", "auto-safe"),
                                 quality=self.qs.value("quality", "high"))
         self.viewer.click_to_pause = bool(self.qs.value("click_to_pause", True, type=bool))
+        self.viewer.setAccessibleName("Video")
+        self.playq = PlayQueue(self)
+        self.movie = MovieControls(self.viewer)
+        self.tracks = TracksPanel(self.viewer)
+        self.qpanel = QueuePanel(self.playq, self.viewer)
+        self.upnext = UpNext(self.viewer)
+        self.enh = Enhance(self.qs, self)
+        self.applier = Applier(self.viewer, self.enh, self.access, self)
+        self.epanel = EnhancePanel(self.enh, self.access, self.viewer)
+        self.speaker = Speaker(self)
+        self.single_keys = access.SingleKeys()
+        self._watcher = access.Watcher(self.access, self)
+        self._access_dialog: AccessDialog | None = None
+        self.crops = CropFinder(self)
+        self.segfinder = SegmentFinder(self)
+        self.skipper = Skipper(self)
+        self.skip_button = SkipButton(self.viewer)
+        self.stay_button = SkipButton(self.viewer)
+        self.still_card = StillCard(self.viewer)
+        self.still = StillWatching()
+        self._still_next = ""
+        self.sleep = SleepTimer(self)
+        self._sleep_gain = 1.0
+        self.dimmer = Dimmer(self)
+        self.qstore = QueueStore()
+        self._queue_timer = QTimer(self, singleShot=True, interval=1500, timeout=self._save_queue)
+        self._smart_subs: tuple | None = None     # (until which position, sid before, visibility before)
+        self._movie_restore = (False, False, False)
+        self._after_black = ""
+        self._around_key = None
+        self._around_has = (False, False)
+        self.media_keys = MediaControls(self)
+        self._media_timer = QTimer(self, singleShot=True, interval=120, timeout=self._media_update)
+        self._media_tick = QTimer(self, interval=5000, timeout=self._media_update)
+        self._media_shown: tuple = ()
+        self._steps = 0                 # videos to go on or back, not done yet
+        self._step_timer = QTimer(self, singleShot=True, interval=180, timeout=self._do_steps)
+        self._place_timer = QTimer(self, singleShot=True, interval=400, timeout=self.positions.save)
+        self._broken = ""               # the video that couldn't be opened
+        self._closing = False
         self.transport = TransportBar()
         self.pool = MediaPool()
         self.inspector = Inspector()
@@ -137,11 +228,48 @@ class MainWindow(QMainWindow):
         self.main_split.setStretchFactor(1, 0)
         self.main_split.setSizes([620, 260])
         self.main_split.setCollapsible(0, False)
-        self.setCentralWidget(self.main_split)
+
+        # ---- pages: media browser | player
+        self.browser = MediaBrowser(self.qs, self.positions, self.playq)
+        self.tabs = QTabBar()
+        self.tabs.setObjectName("pageTabs")
+        self.tabs.setAccessibleName("Pages")
+        self.tabs.setDrawBase(False)
+        self.tabs.setExpanding(False)
+        self.tabs.setFocusPolicy(Qt.NoFocus)
+        self.tabs.setIconSize(QSize(15, 15))
+        self.tabs.addTab(theme.glyph_icon("library"), "Media browser")
+        self.tabs.addTab(theme.glyph_icon("video"), "Player")
+        self.tabs.setTabToolTip(0, "All your videos (Ctrl+1)")
+        self.tabs.setTabToolTip(1, "Player and editor (Ctrl+2)")
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self.browser)
+        self.pages.addWidget(self.main_split)
+        self._resume_on_return = False
+        central = QWidget()
+        cl = QVBoxLayout(central)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(0)
+        cl.addWidget(self.tabs)
+        cl.addWidget(self.pages, 1)
+        self.setCentralWidget(central)
+        self._borderless = fullscreen.Borderless(self, cl)
+        self._mini = fullscreen.Mini(self)
+        self._mini_was_full = False
 
         self.lbl_media = QLabel("")
         self.lbl_media.setProperty("dim", True)
         self.statusBar().addPermanentWidget(self.lbl_media)
+        self.btn_captions = QToolButton()
+        self.btn_captions.setObjectName("captionBadge")
+        self.btn_captions.setFocusPolicy(Qt.NoFocus)
+        self.btn_captions.setCursor(Qt.PointingHandCursor)
+        self.btn_captions.setPopupMode(QToolButton.InstantPopup)
+        cm = QMenu(self.btn_captions)
+        cm.addAction("Stop creating captions", self.captions.stop)
+        self.btn_captions.setMenu(cm)
+        self.btn_captions.hide()
+        self.statusBar().addPermanentWidget(self.btn_captions)
         self.btn_update = QToolButton()
         self.btn_update.setFocusPolicy(Qt.NoFocus)
         self.btn_update.setCursor(Qt.PointingHandCursor)
@@ -161,14 +289,26 @@ class MainWindow(QMainWindow):
         self._reload_timer = QTimer(self, singleShot=True, interval=60, timeout=self._reload_timeline)
         self._fs_timer = QTimer(self, singleShot=True, interval=2500, timeout=self._fs_autohide)
         self._info_timer = QTimer(self, interval=500, timeout=self._refresh_info)
+        self._pos_timer = QTimer(self, interval=5000, timeout=self._save_position)
+        self._pos_timer.start()
+        self._pos_disk = time.monotonic()
 
         self._build_actions()
         self._connect()
         self._restore_ui()
+        self.applier.apply_general()
+        access.make_keyboard(self)
+        self._apply_access()
+        if self.enh["remember_queue"]:
+            kept = [f for f in self.qstore.load() if os.path.exists(f)]
+            if kept:
+                self.playq.add(kept)
         self._apply_audio()
         self.transport.set_volume(self.base_volume)
         self._update_title_badge()
 
+        # started on its own: the media browser. Started with a file: straight to the player.
+        self.show_browser()
         for f in files or []:
             if os.path.isfile(f) and f.lower().endswith(".egproj"):
                 self.open_project(f)
@@ -177,8 +317,9 @@ class MainWindow(QMainWindow):
         if media_files:
             for f in media_files[1:]:
                 self.import_media([f])
-            self.open_file(media_files[0])
-        self.viewer.setFocus()
+            self.open_file(media_files[0], playlist=media_files)
+            if self.act_movie_always.isChecked():
+                QTimer.singleShot(0, self.enter_movie)
         QTimer.singleShot(4000, self._auto_update_check)
 
     # ================================================================ setup
@@ -192,6 +333,7 @@ class MainWindow(QMainWindow):
         if tip:
             a.setStatusTip(tip)
         a.triggered.connect(slot)
+        a.triggered.connect(lambda: self.still.reset())
         self.addAction(a)
         if menu is not None:
             menu.addAction(a)
@@ -204,6 +346,7 @@ class MainWindow(QMainWindow):
         self._act("&Open video…", self.open_dialog, "Ctrl+O", menu=m)
         self.recent_menu = m.addMenu("Open &recent")
         self.recent_menu.aboutToShow.connect(self._fill_recent)
+        self._act("Add to the &queue…", self.queue_dialog, menu=m)
         self._act("&Import media to pool…", self.import_dialog, "Ctrl+Shift+I", menu=m)
         m.addSeparator()
         self._act("&New project", self.new_project, "Ctrl+N", menu=m)
@@ -236,14 +379,19 @@ class MainWindow(QMainWindow):
         # ---- Playback
         m = mb.addMenu("&Playback")
         self._act("&Play / Pause", self.toggle_play, ["Space", "K"], menu=m)
-        self._act("&Next frame", lambda: self.step(1), "Right", menu=m)
-        self._act("Pre&vious frame", lambda: self.step(-1), "Left", menu=m)
+        self._act("&Next frame", lambda: self._arrow(1), "Right", menu=m)
+        self._act("Pre&vious frame", lambda: self._arrow(-1), "Left", menu=m)
         self._act("Forward 1 s", lambda: self.jump(1.0), "Shift+Right", menu=m)
         self._act("Back 1 s", lambda: self.jump(-1.0), "Shift+Left", menu=m)
         self._act("Forward 5 s", lambda: self.jump(5.0), "Ctrl+Right", menu=m)
         self._act("Back 5 s", lambda: self.jump(-5.0), "Ctrl+Left", menu=m)
-        self._act("Shuttle forward", self.shuttle_forward, "L", menu=m)
-        self._act("Shuttle reverse", self.shuttle_reverse, "J", menu=m)
+        self._act("Shuttle forward", lambda: self._movie_skip(self.movie.skip) if self.movie.active else self.shuttle_forward(),
+                  "L", menu=m)
+        self._act("Shuttle reverse", lambda: self._movie_skip(-self.movie.skip) if self.movie.active else self.shuttle_reverse(),
+                  "J", menu=m)
+        self._act("One frame back", lambda: self.step(-1), ",")
+        self._act("One frame forward", lambda: self.step(1), ".")
+        self._act("Skip intro or credits", lambda: self.skipper.skip_now(self.viewer.duration), "S", menu=m)
         self._act("Go to start", self.go_start, "Home", menu=m)
         self._act("Go to end", self.go_end, "End", menu=m)
         self._act("Up (volume / previous edit)", lambda: self.up_down(-1), "Up")
@@ -269,32 +417,80 @@ class MainWindow(QMainWindow):
         self._act("Clear Out", lambda: self._set_mark(1, None), "Alt+O", menu=m)
         self.act_loop = self._act("&Loop In→Out", self._toggle_loop_action, "Ctrl+L", checkable=True, menu=m)
         m.addSeparator()
-        self._act("Previous video in folder", lambda: self.folder_step(-1), "PgUp", menu=m)
-        self._act("Next video in folder", lambda: self.folder_step(1), "PgDown", menu=m)
+        self._act("Previous video", lambda: self.step_video(-1), ["PgUp", "Shift+P"], menu=m)
+        self._act("Next video", lambda: self.step_video(1), ["PgDown", "Shift+N"], menu=m)
+        self.act_autoplay = self._act("Play the next video automatically", self._toggle_autoplay, checkable=True, menu=m)
+        self.act_autoplay.setChecked(bool(self.qs.value("autoplay", True, type=bool)))
         m.addSeparator()
-        self._act("Cycle audio track", lambda: self.viewer.cmd("cycle", "aid"), "Ctrl+Shift+A", menu=m)
-        self._act("Cycle subtitles", lambda: self.viewer.cmd("cycle", "sid"), "Ctrl+Shift+U", menu=m)
+        self.act_resume = self._act("Continue videos where they were stopped", self._toggle_resume, checkable=True, menu=m)
+        self.act_resume.setChecked(bool(self.qs.value("resume", True, type=bool)))
+        self._act("Forget where videos were stopped", self._forget_positions, menu=m)
+        m.addSeparator()
         self._act("&Mute", lambda: self.viewer.set_mute(not self.viewer.muted), "M", menu=m)
+
+        # ---- Audio / Subtitles (filled when opened, with the video's own tracks)
+        self.m_audio = mb.addMenu("&Audio")
+        self.m_audio.aboutToShow.connect(self._fill_audio_menu)
+        self.act_aid = self._act("Next audio track", lambda: self._cycle("aid"), "Ctrl+Shift+A")
+        self.act_adelay = [self._act("Sound 0.1 s earlier", lambda: self._shift("audio-delay", -0.1), "Shift+G"),
+                           self._act("Sound 0.1 s later", lambda: self._shift("audio-delay", 0.1), "Shift+H")]
+        self.m_subs = mb.addMenu("&Subtitles")
+        self.m_subs.aboutToShow.connect(self._fill_subs_menu)
+        self.act_subs = self._act("Subtitles on / off", self.toggle_subs, "C")
+        self.act_sid = self._act("Next subtitle track", lambda: self._cycle("sid"), "Ctrl+Shift+U")
+        self.act_sdelay = [self._act("Subtitles 0.1 s earlier", lambda: self._shift("sub-delay", -0.1), "G"),
+                           self._act("Subtitles 0.1 s later", lambda: self._shift("sub-delay", 0.1), "H")]
+        self.act_caption_style = self._act("Caption st&yle…", lambda: self.show_access("Captions"))
+        self.act_load_subs = self._act("&Load a subtitle file…", self.load_subtitles)
+        self.act_make_caps = self._act("&Create captions…", self.create_captions)
+        self.act_auto_caps = self._act("Create captions by itself for videos without subtitles", self._toggle_auto_captions,
+                                       checkable=True)
+        self.act_save_caps = self._act("&Save the captions as…", self.save_captions)
+        self._fill_audio_menu()
+        self._fill_subs_menu()
 
         # ---- View
         m = mb.addMenu("&View")
+        self._act("&Media browser", self.show_browser, "Ctrl+1", menu=m)
+        self._act("P&layer", self.show_player, "Ctrl+2", menu=m)
+        m.addSeparator()
+        self.act_movie = self._act("Mo&vie mode", self.toggle_movie, "T", checkable=True, menu=m)
+        self.act_movie_always = self._act("Open videos in movie mode", self._toggle_movie_always, checkable=True, menu=m)
+        self.act_movie_always.setChecked(bool(self.qs.value("movie/always", False, type=bool)))
+        self.browser.btn_movie.setChecked(self.act_movie_always.isChecked())
+        self._act("Show the &queue", self._movie_queue, "Q", menu=m)
+        self._act("E&nhancements…", self._movie_enhance, "E", menu=m)
+        self._act("Mini pla&yer", self.toggle_mini, "W", menu=m)
+        m.addSeparator()
         self.act_editor = self._act("&Editor (media pool, inspector, timeline)", self.toggle_editor, "Ctrl+E",
                                     checkable=True, menu=m)
-        self._act("Viewer: Source / &Timeline", self.toggle_view_mode, "Tab", menu=m)
+        self._act("Viewer: Source / &Timeline", self._tab, "Tab", menu=m)
         self._act("&Fullscreen", self.toggle_fullscreen, ["F", "F11", "Alt+Return"], menu=m)
         self._act("Leave fullscreen", self.leave_fullscreen, "Esc")
         m.addSeparator()
         self._act("Zoom in", lambda: self.viewer.zoom_by(1.25), ["+", "="], menu=m)
         self._act("Zoom out", lambda: self.viewer.zoom_by(0.8), "-", menu=m)
-        self._act("Fit to window", self.viewer.zoom_fit, "0", menu=m)
+        self._act("Fit to window", lambda: self._digit(0), "0", menu=m)
         for key, pct in (("1", 100), ("2", 200), ("4", 400), ("8", 800)):
-            self._act(f"Zoom {pct} %", lambda _=False, p=pct: self.viewer.zoom_percent_to(p), key, menu=m)
+            self._act(f"Zoom {pct} %", lambda _=False, k=int(key): self._digit(k), key, menu=m)
+        for key in "35679":
+            self._act(f"Jump to {key}0 %", lambda _=False, k=int(key): self._digit(k), key)
         self.act_peep = self._act("&Pixel Peep (nearest-neighbour + grid + RGB)", self._toggle_peep_action, "P",
                                   checkable=True, menu=m)
         self.act_grid = self._act("Show pixel grid in Pixel Peep", self._toggle_grid, checkable=True, menu=m)
         self.act_grid.setChecked(True)
         self.act_info = self._act("Media &info overlay", self._toggle_info_action, "Ctrl+I", checkable=True, menu=m)
         m.addSeparator()
+        fm = m.addMenu("F&ull screen type")
+        g0 = QActionGroup(self)
+        kind = self._fullscreen_kind()
+        for key, label in ((fullscreen.BORDERLESS, "Borderless (recommended)"),
+                           (fullscreen.EXCLUSIVE, "Exclusive (the monitor may go black for a moment)")):
+            a = fm.addAction(label)
+            a.setCheckable(True)
+            a.setChecked(kind == key)
+            a.triggered.connect(lambda _=False, k=key: self._set_fullscreen_kind(k))
+            g0.addAction(a)
         qm = m.addMenu("Rendering &quality")
         g = QActionGroup(self)
         for key, label in (("high", "High (EWA Lanczos sharp — best detail)"), ("balanced", "Balanced (Spline36)"),
@@ -321,6 +517,10 @@ class MainWindow(QMainWindow):
 
         # ---- Tools / Help
         m = mb.addMenu("&Tools")
+        self.act_access = self._act("&Accessibility…", lambda: self.show_access(), "Ctrl+U", menu=m)
+        self._act("Next part of the window", lambda: self._next_area(1), "F6")
+        self._act("Previous part of the window", lambda: self._next_area(-1), "Shift+F6")
+        m.addSeparator()
         if updater.installed_dir() is None:  # the installer already registers "Open with"
             self._act("Add \"Open with EG Player\" to Explorer", self.register_assoc, menu=m)
             self._act("Remove Explorer integration", self.unregister_assoc, menu=m)
@@ -330,20 +530,114 @@ class MainWindow(QMainWindow):
             m.addSeparator()
         self._act("Open snapshot folder", lambda: os.startfile(self._snapshot_dir()), menu=m)
         self._act("Clear thumbnail / waveform cache", self._clear_cache, menu=m)
+        self._act("Remove speech models…", self._remove_models, menu=m)
         m = mb.addMenu("&Help")
         self._act("&Keyboard shortcuts", self.show_shortcuts, "F1", menu=m)
         self._act("Check for &updates…", self.check_updates, menu=m)
         m.addSeparator()
         self._act("&About EG Player", self.show_about, menu=m)
 
+        # everything that works on the open video or the timeline; off while the media browser shows, so its keys
+        # (letters, arrows, Space, Delete…) stay free for the list and the search box
+        always = {"&Open video…", "&Import media to pool…", "&New project", "Open &project…", "&Save project", "Save project &as…",
+                  "&Export timeline…", "E&xit", "&Media browser",
+                  "P&layer", "Open snapshot folder", "Clear thumbnail / waveform cache", "Remove speech models…", "&Keyboard shortcuts",
+                  "Forget where videos were stopped", "Continue videos where they were stopped",
+                  "Play the next video automatically", "Open videos in movie mode", "Add to the &queue…",
+                  "&Accessibility…", "Caption st&yle…", "Next part of the window", "Previous part of the window",
+                  "Check for &updates…", "&About EG Player", "Make EG Player the &default player…",
+                  "Add \"Open with EG Player\" to Explorer", "Remove Explorer integration"}
+        self._player_actions = [a for a in self.actions() if a.text() not in always]
+
     def _connect(self):
+        self.tabs.currentChanged.connect(lambda i: self.show_player() if i == 1 else self.show_browser())
+        self.browser.openRequested.connect(self._open_from_browser)
+        self.browser.restartRequested.connect(lambda p: self._open_from_browser(p, start=0.0))
+        self.browser.movieRequested.connect(lambda p: self._open_from_browser(p, movie=True))
+        self.browser.queueRequested.connect(self.queue_add)
+        self.browser.playQueueRequested.connect(self.play_queue)
+        self.browser.movieToggled.connect(self._set_movie_always)
+        self.playq.changed.connect(self._on_queue)
+        self.qpanel.play.connect(self._play_queued)
+        self.qpanel.filesDropped.connect(lambda f: self.queue_add(f, False))
+        self.qpanel.closed.connect(self._movie_hold)
+        mv = self.movie
+        mv.playToggled.connect(self._movie_click)
+        mv.skipRequested.connect(self._movie_skip)
+        mv.seekRequested.connect(lambda t: self._on_seekbar(t, False))
+        mv.scrubStarted.connect(self._scrub_start)
+        mv.scrubEnded.connect(self._scrub_end)
+        mv.nextRequested.connect(lambda: self.step_video(1))
+        mv.previousRequested.connect(lambda: self.step_video(-1))
+        mv.backRequested.connect(self.show_browser)
+        mv.volumeRequested.connect(self.transport.vol.setValue)
+        mv.muteToggled.connect(lambda: self.viewer.set_mute(not self.viewer.muted))
+        mv.queueRequested.connect(self._movie_queue)
+        mv.tracksRequested.connect(self._movie_tracks)
+        mv.speedRequested.connect(self._movie_speed)
+        mv.fullscreenToggled.connect(self.toggle_fullscreen)
+        mv.menuRequested.connect(self._viewer_menu)
+        mv.filesDropped.connect(self._on_files_dropped)
+        mv.blackReached.connect(self._movie_black)
+        mv.enhanceRequested.connect(self._movie_enhance)
+        mv.chaptersRequested.connect(self._movie_chapters)
+        mv.miniRequested.connect(self.toggle_mini)
+        self.enh.changed.connect(self._on_enh_changed)
+        self.access.changed.connect(self._on_access_changed)
+        self.epanel.accessRequested.connect(self.show_access)
+        self.viewer.subText.connect(self._on_sub_text)
+        self.viewer.pausedOutside.connect(self._on_paused_outside)
+        self.speaker.speaking.connect(lambda on: self.viewer.set_prop(
+            "volume-gain", "-9" if on and self.access["speak_duck"] else "0"))
+        self.viewer.overlay.said.connect(lambda t: access.announce(self.viewer, t))
+        self.statusBar().messageChanged.connect(lambda t: access.announce(self, t))
+        self.epanel.closed.connect(self._movie_hold)
+        self.epanel.sleepChosen.connect(self.sleep.set)
+        self.applier.motionGaveUp.connect(lambda: self.viewer.overlay.osd("Smoother motion can't keep up on this screen, so it's off", 5))
+        self.crops.found.connect(self._on_crop)
+        self.segfinder.found.connect(self._on_segments)
+        self.skipper.offer.connect(self._on_skip_offer)
+        self.skipper.skipTo.connect(self._on_skip)
+        self.skip_button.clicked.connect(lambda: self.skipper.skip_now(self.viewer.duration))
+        self.stay_button.clicked.connect(lambda: (self.sleep.add(15), self.stay_button.hide()))
+        self.still_card.answered.connect(self._on_still)
+        self.sleep.changed.connect(self._on_sleep_changed)
+        self.sleep.fading.connect(self._on_sleep_fading)
+        self.sleep.warned.connect(lambda s: self.stay_button.offer("Sleep timer: keep watching"))
+        self.sleep.done.connect(self._on_sleep_done)
+        self.viewer.audioChanged.connect(self.applier.apply_sound)
+        self.viewer.muteChanged.connect(self._on_muted)
+        mv.touched.connect(self.still.reset)
+        QApplication.instance().applicationStateChanged.connect(lambda _s: self._update_dim())
+        self.tracks.btn_make.clicked.connect(self._movie_captions)
+        self.transport.queueToggled.connect(self._movie_queue)
+        self.transport.movieRequested.connect(self.enter_movie)
+        self.browser.editRequested.connect(self._edit_from_browser)
+        self.browser.openFileRequested.connect(self.open_dialog)
         v, t = self.viewer, self.transport
         v.timeChanged.connect(self._on_time)
-        v.durationChanged.connect(lambda d: self._on_time(v.time_pos))
+        v.durationChanged.connect(lambda d: (self._on_time(v.time_pos), self._movie_sync()))
         v.pauseChanged.connect(self._on_pause)
         v.muteChanged.connect(t.set_muted)
+        v.muteChanged.connect(lambda _: self._movie_sync())
         v.fileLoaded.connect(self._on_file_loaded)
         v.fileEnded.connect(self._on_file_ended)
+        v.eofChanged.connect(self._on_eof)
+        v.tracksChanged.connect(self._update_cc)
+        for sig in (v.pauseChanged, v.fileLoaded, v.videoParamsChanged):
+            sig.connect(self._update_awake)
+        for sig in (v.pauseChanged, v.fileLoaded, v.fileEnded, v.eofChanged, v.durationChanged, v.speedChanged, v.seekFinished):
+            sig.connect(self._media_touch)
+        self.media.thumbReady.connect(self._media_touch)
+        self.media_keys.pressed.connect(self._on_media_key)
+        self.media_keys.seekRequested.connect(self._on_media_seek)
+        self.upnext.play.connect(self._advance)
+        self.upnext.turnedOff.connect(lambda: (self.act_autoplay.setChecked(False), self._toggle_autoplay()))
+        self.transport.btn_cc.setMenu(self.m_subs)
+        self.captions.started.connect(self._on_captions_started)
+        self.captions.progress.connect(self._on_captions_progress)
+        self.captions.updated.connect(self._on_captions_updated)
+        self.captions.finished.connect(self._on_captions_finished)
         v.videoParamsChanged.connect(self._on_vparams)
         v.viewChanged.connect(self._on_view_changed)
         v.doubleClicked.connect(self.toggle_fullscreen)
@@ -381,7 +675,7 @@ class MainWindow(QMainWindow):
         self.media.thumbReady.connect(self._on_thumb)
         self.media.waveReady.connect(lambda p, w: self.tlpanel.refresh())
 
-        self.pool.openRequested.connect(self.open_file)
+        self.pool.openRequested.connect(lambda p: self.open_file(p, resume=False))
         self.pool.appendRequested.connect(self.append_whole)
         self.pool.importRequested.connect(self.import_dialog)
         self.pool.filesDropped.connect(self.import_media)
@@ -411,6 +705,59 @@ class MainWindow(QMainWindow):
         self.act_editor.setChecked(editor)
         self._set_editor_visible(editor)
 
+    # ================================================================ pages
+    def show_browser(self, *_):
+        if self.movie.active:
+            self.leave_movie()
+        if self.isFullScreen():
+            self.leave_fullscreen()
+        self._end_smart_subs()
+        if self.pages.currentIndex() == 1 and self.viewer.has_file and not self.viewer.paused:
+            self._resume_on_return = True
+            self.viewer.set_paused(True)
+        self.upnext.cancel()
+        self.qpanel.close_panel()
+        self._save_position()
+        self._set_page(0)
+        self.setWindowTitle(paths.APP_NAME)
+
+    def show_player(self, *_, resume: bool = True):
+        was_browser = self.pages.currentIndex() == 0
+        self._set_page(1)
+        if was_browser:
+            # the rest of a double-click in the browser must not reach the video (pause / fullscreen)
+            self.viewer.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+            QTimer.singleShot(QApplication.doubleClickInterval() + 50,
+                              lambda: self.viewer.setAttribute(Qt.WA_TransparentForMouseEvents, False))
+            if self.mode == "timeline":
+                self.setWindowTitle(f"Timeline — {paths.APP_NAME}")
+            elif self.source_path:
+                self.setWindowTitle(f"{Path(self.source_path).name} — {paths.APP_NAME}")
+            if resume and self._resume_on_return and self.viewer.has_file:
+                self.viewer.set_paused(False)
+        self._resume_on_return = False
+        self.viewer.setFocus()
+
+    def _set_page(self, i: int):
+        self.pages.setCurrentIndex(i)
+        self.tabs.blockSignals(True)
+        self.tabs.setCurrentIndex(i)
+        self.tabs.blockSignals(False)
+        for a in (*self._player_actions, self.m_audio.menuAction(), self.m_subs.menuAction()):
+            a.setEnabled(i == 1)
+        self.lbl_media.setVisible(i == 1)
+        self.browser.set_active(i == 0)
+
+    def _edit_from_browser(self, path: str):
+        self.import_media([path])
+        self.show_player(resume=False)
+        if not self.act_editor.isChecked():
+            self.act_editor.setChecked(True)
+            self.toggle_editor()
+        if not self.source_path:
+            self.open_file(path, resume=False)
+            self.viewer.set_paused(True)
+
     # ================================================================ file handling
     def open_dialog(self):
         start = self.qs.value("last_dir", str(Path.home() / "Videos"))
@@ -419,7 +766,7 @@ class MainWindow(QMainWindow):
             self.qs.setValue("last_dir", os.path.dirname(files[0]))
             for f in files[1:]:
                 self.import_media([f])
-            self.open_file(files[0])
+            self.open_file(files[0], playlist=files)
 
     def import_dialog(self):
         start = self.qs.value("last_dir", str(Path.home() / "Videos"))
@@ -445,18 +792,41 @@ class MainWindow(QMainWindow):
                 out.append(f)
         return out
 
-    def open_file(self, path: str, start: float | None = None):
+    def open_file(self, path: str, start: float | None = None, resume: bool = True, playlist: list[str] | None = None):
+        """Play `path`: from `start`, or where it was stopped (resume), or from the beginning."""
+        if self._closing:
+            return
         if not path or not os.path.exists(path):
             self.viewer.overlay.osd("File not found")
             return
         if path.lower().endswith(".egproj"):
             self.open_project(path)
             return
+        self._save_position()
+        self._broken = self._after_black = ""  # whatever was about to follow
+        self.upnext.cancel()
+        self.show_player(resume=False)
         self.import_media([path])
+        if playlist is not None:
+            self.playlist = list(playlist) if len(playlist) > 1 else []
+        elif self.playlist and norm(path) not in {norm(q) for q in self.playlist}:
+            self.playlist = []
+        self._resume_note = ""
+        self._end_smart_subs()
+        self.skipper.set([])
+        self.still_card.hide()
+        self.applier.crop = ""
+        if start is None and resume and self.act_resume.isChecked():
+            start = self.positions.resume_point(path)
+            if start is not None:
+                self._resume_note = f"Continuing at {length_text(start)}   ·   Home = start over"
         self.mode = "source"
         self.reverse = False
         self.shuttle = 1.0
         self.source_path = path
+        self._loaded = ""
+        self._pending_subs = []
+        self.viewer.time_pos, self.viewer.duration = start or 0.0, 0.0
         self.cur_seg = -1
         self.tlpanel.btn_view.setChecked(False)
         self.viewer.set_prop("play-direction", "forward")
@@ -467,9 +837,17 @@ class MainWindow(QMainWindow):
         self._add_recent(path)
         self.setWindowTitle(f"{Path(path).name} — {paths.APP_NAME}")
         self.transport.seek.ticks = []
+        self.playq.opened(path)
 
     def _on_files_dropped(self, files: list[str]):
         files = self._expand(files)
+        stems = {os.path.splitext(norm(f))[0] for f in files if f.lower().endswith(".idx")}
+        subs = [f for f in files if paths.is_subtitle_file(f)
+                and not (f.lower().endswith(".sub") and os.path.splitext(norm(f))[0] in stems)]  # .idx brings its .sub
+        files = [f for f in files if not paths.is_subtitle_file(f)]
+        if subs and not files:
+            self._add_subtitles(subs)
+            return
         if not files:
             return
         proj = [f for f in files if f.lower().endswith(".egproj")]
@@ -478,32 +856,167 @@ class MainWindow(QMainWindow):
             return
         for f in files[1:]:
             self.import_media([f])
-        self.open_file(files[0])
+        self.open_file(files[0], playlist=files)
+        self._pending_subs = subs
 
     def dragEnterEvent(self, e):
         if e.mimeData().hasUrls():
             e.acceptProposedAction()
 
     def dropEvent(self, e):
-        self._on_files_dropped([u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()])
+        files = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+        if files and self.pages.currentIndex() == 0 and all(os.path.isdir(f) for f in files):
+            self.browser.add_folders(files)  # folders dropped on the media browser join the library
+            return
+        self._on_files_dropped(files)
+
+    def step_video(self, d: int):
+        """For keys and buttons. Presses that come faster than videos open are added up, and only the last one is opened."""
+        self._steps += d
+        if not self._step_timer.isActive():
+            self._do_steps()
+
+    def _do_steps(self):
+        d, self._steps = self._steps, 0
+        if d and not self._closing:
+            self._step_timer.start()
+            self.folder_step(d)
 
     def folder_step(self, d: int):
         if not self.source_path:
             return
+        path, way, files = "", 1 if d > 0 else -1, None
+        for _ in range(min(abs(d), 1000)):
+            at = path or self.source_path
+            if files is None and at not in self.playq:
+                files = self._siblings()
+            found = self._neighbour(way, at, files)
+            if not found:
+                break
+            path = found
+        if path:
+            self.open_file(path)
+        else:
+            self.viewer.overlay.osd("No more videos here")
+
+    def _neighbour(self, d: int, at: str = "", files: list[str] | None = None) -> str | None:
+        """The next (1) or previous (-1) video: of the queue, the list it was opened from, or else its folder."""
+        at = at or self.source_path
+        queued = self.playq.following(at, d)
+        if queued or at in self.playq:
+            return queued
+        return self._beside(d, self._siblings() if files is None else files, at)
+
+    def _siblings(self) -> list[str]:
+        """The list this video was opened from, or its folder."""
+        here = norm(self.source_path)
+        if here in {norm(f) for f in self.playlist}:
+            return self.playlist
         folder = os.path.dirname(self.source_path)
         try:
-            files = sorted((f for f in os.listdir(folder) if paths.is_media_file(f)), key=_natural_key)
+            return [os.path.join(folder, f) for f in sorted(os.listdir(folder), key=_natural_key) if paths.is_media_file(f)]
         except OSError:
+            return []
+
+    def _around(self) -> tuple[bool, bool]:
+        """Whether there's a video before and after this one. Finding out can mean listing a folder, so it's remembered."""
+        key = (self.source_path, tuple(self.playq.items), self.playq.repeat, tuple(self.playlist))
+        if key != self._around_key:
+            self._around_key = key
+            if not self.source_path:
+                self._around_has = (False, False)
+            elif self.source_path in self.playq:
+                self._around_has = (bool(self._neighbour(-1)), bool(self._neighbour(1)))
+            else:
+                files = self._siblings()
+                self._around_has = (bool(self._beside(-1, files)), bool(self.playq.following(self.source_path) or self._beside(1, files)))
+        return self._around_has
+
+    def _beside(self, d: int, files: list[str], at: str = "") -> str | None:
+        here = norm(at or self.source_path)
+        keys = [norm(f) for f in files]
+        if here not in keys:
+            return None
+        i = keys.index(here) + d
+        while 0 <= i < len(files):
+            if os.path.exists(files[i]):
+                return files[i]
+            i += d
+        return None
+
+    # ---------------------------------------------------------------- where videos were stopped, what comes next
+    def _audio_only(self) -> bool:
+        return not self.viewer.has_video or (self.mode == "source" and paths.is_audio_file(self.source_path))
+
+    def _save_position(self):
+        v = self.viewer
+        if self.mode == "source" and self._loaded and self._loaded == self.source_path and self.act_resume.isChecked():
+            self.positions.update(self.source_path, v.duration if v.eof else v.time_pos, v.duration, self._audio_only())
+        if time.monotonic() - self._pos_disk > 30:
+            self._pos_disk = time.monotonic()
+            self.positions.save()
+
+    def _toggle_resume(self):
+        self.qs.setValue("resume", self.act_resume.isChecked())
+
+    def _forget_positions(self):
+        self.positions.clear()
+        self.positions.save()
+        self.browser.positions_changed()
+        self.statusBar().showMessage("Every video starts at the beginning again", 4000)
+
+    def _toggle_autoplay(self):
+        self.qs.setValue("autoplay", self.act_autoplay.isChecked())
+        if not self.act_autoplay.isChecked():
+            self.upnext.cancel()
+
+    def _on_eof(self, eof: bool):
+        if self._closing:
             return
-        names = [f.lower() for f in files]
-        cur = os.path.basename(self.source_path).lower()
-        if cur not in names:
+        self._update_awake()
+        self.movie.ended, self.movie.still = eof, False
+        self.movie.refresh()
+        if not eof:
+            self.upnext.cancel()
             return
-        i = names.index(cur) + d
-        if 0 <= i < len(files):
-            self.open_file(os.path.join(folder, files[i]))
-        else:
-            self.viewer.overlay.osd("No more videos in this folder")
+        self._save_position()
+        if (self.mode != "source" or not self._loaded or self.loop_on or self.reverse or self.viewer.want_paused
+                or self.act_editor.isChecked() or self.pages.currentIndex() != 1):
+            return
+        if self.sleep.video_ended():
+            return
+        here = self.source_path in self.playq
+        if here and self.playq.repeat == "one":
+            self.viewer.set_paused(False)
+            return
+        path = self.playq.following(self.source_path)
+        if (path or self.act_autoplay.isChecked()) and self.enh["still"] and self.still.ask_before_next():
+            self._still_next = path or self._neighbour(1) or ""
+            if self._still_next:
+                self.still_card.ask(Path(self._still_next).stem)
+                self.movie.still = True
+                return
+        if path and self.access["patience"] != "wait":  # queued videos follow straight away
+            self._advance(path)
+        elif here and not path:
+            self.viewer.overlay.osd("That was the last video in the queue", 4)
+        elif path or (self.act_autoplay.isChecked() and (path := self._neighbour(1))):
+            picture = thumbnail_file(path, THUMB_WIDTH)
+            self.upnext.lift = 160 if self.movie.active else 18
+            self.upnext.offer(path, str(picture) if picture.exists() else "")
+            self.movie.still = True
+
+    def _update_awake(self, *_):
+        v = self.viewer
+        playing = v.has_file and not v.paused and not v.eof
+        power.keep_awake("playback", system=playing,
+                         display=playing and not self._audio_only() and not self.isMinimized())
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if e.type() == QEvent.WindowStateChange and hasattr(self, "_pos_timer"):
+            self._update_awake()
+            self._update_dim()
 
     def _add_recent(self, path):
         rec = [p for p in (self.qs.value("recent", []) or []) if p != path]
@@ -549,6 +1062,14 @@ class MainWindow(QMainWindow):
             dur = self.tl.duration
         else:
             pos, dur = t, self.viewer.duration
+            if self._smart_subs is not None and self._smart_subs[0] is not None and t > self._smart_subs[0]:
+                self._end_smart_subs()
+            if self.skipper.segments and not self.viewer.paused and not self.act_editor.isChecked():
+                self.skipper.at(t, dur, {"intro": self.enh["skip_intro"], "credits": self.enh["skip_credits"]})
+        if self.movie.active:
+            if self.movie._drag != "bar":
+                self.movie.set_time(pos, dur)
+            return
         self.transport.seek.fps = self.fps()
         self.transport.seek.set_state(pos, dur)
         self._update_time_label(pos, dur)
@@ -562,25 +1083,48 @@ class MainWindow(QMainWindow):
 
     def _on_pause(self, paused: bool):
         self.transport.set_playing(not paused and self.viewer.has_file)
+        self.movie.set_paused(paused)
         if paused:
             self.viewer.overlay.update()
+            self.speaker.stop()
+        if self._loaded and not self.viewer.eof:
+            access.announce(self.viewer, "Paused" if paused else "Playing")
 
     def _on_file_loaded(self, path: str):
         v = self.viewer
         self.cur_seg = -1
+        if self.pages.currentIndex() == 0 and not v.paused:  # switched to the media browser while it was loading
+            v.set_paused(True)
+            self._resume_on_return = True
         self.transport.set_playing(not v.paused)
         if self.mode == "source":
+            self._loaded = self.source_path
+            if self.movie.active:
+                sec = float(v.prop("duration", 0) or 0)
+                note = self._resume_note.split("   ")[0] or (length_text(sec) if sec else "")
+                self.movie.show_card(self._nice_title(), note)
+                QTimer.singleShot(160, self.movie.fade_in)
+            elif self._resume_note:
+                v.overlay.osd(self._resume_note, 3.5)
+            self._resume_note = ""
+            self._attach_subtitles()
+            self._prefer_tracks()
+            QTimer.singleShot(350, lambda p=self.source_path: self._after_load(p))
             chapters = v.prop("chapter-list", []) or []
             self.transport.seek.ticks = [float(c.get("time", 0)) for c in chapters if c.get("time")]
             self._apply_segment(-1)
             self._set_loop(self.loop_on)
         else:
             self.transport.seek.ticks = self.tl.edit_points()[1:-1]
+        self._update_cc()
         self._on_time(v.time_pos)
+        self._movie_sync()
 
     def _on_file_ended(self, reason: int, msg: str):
         if msg:
+            self._broken = self.source_path
             self.viewer.overlay.osd("Cannot play this file", 3)
+            self.movie.fade_in()
             self.statusBar().showMessage(msg, 10000)
 
     def _on_vparams(self):
@@ -629,6 +1173,9 @@ class MainWindow(QMainWindow):
             self._reset_shuttle()
             v.set_paused(True)
             return
+        if self.movie.active:
+            self.movie.wake()
+            self.movie.pulse("play" if v.paused else "pause")
         v.toggle_pause()
 
     def step(self, n: int):
@@ -643,6 +1190,8 @@ class MainWindow(QMainWindow):
 
     def jump(self, dt: float):
         pos, dur = self._display_pos_dur()
+        if dt < 0:
+            self._smart_subs_back(pos)
         self._seek_display(max(0.0, min(dur, pos + dt)))
 
     def go_start(self):
@@ -670,9 +1219,12 @@ class MainWindow(QMainWindow):
                     self._seek_display(prv[-1])
         else:
             self.transport.vol.setValue(int(self.base_volume - d * 5))
+            if self.movie.active:
+                self.movie.pulse(f"{int(self.base_volume)}%")
 
     def _seek_display(self, t: float, exact: bool = True):
         if self.mode == "timeline":
+            t = max(0.0, min(t, self.tl.duration))
             self.tlv.set_playhead(t)
             edl_t, floor = self.tl.timeline_to_edl_seek(t)
             self.viewer.seek(edl_t, exact, floor)
@@ -695,6 +1247,7 @@ class MainWindow(QMainWindow):
     def _on_speed(self, factor: float):
         self.global_speed = factor
         self._apply_speed()
+        self._movie_sync()
         self.viewer.overlay.osd(f"Speed {factor * 100:g} %", 0.8)
 
     def nudge_speed(self, pct: float):
@@ -762,12 +1315,13 @@ class MainWindow(QMainWindow):
         self.base_volume = v
         self.qs.setValue("volume", v)
         self._apply_audio()
+        self._movie_sync()
 
     def _apply_audio(self):
         vol = self.base_volume
         if self.mode == "timeline" and 0 <= self.cur_seg < len(self.tl.clips):
             vol *= self.tl.clips[self.cur_seg].volume
-        self.viewer.set_volume(min(200.0, vol))
+        self.viewer.set_volume(min(200.0, vol) * self._sleep_gain)
 
     def _apply_segment(self, seg: int):
         """Apply the per-clip speed / volume / colour of timeline clip `seg` (or neutral for -1)."""
@@ -776,7 +1330,7 @@ class MainWindow(QMainWindow):
         if c is not None:
             self.viewer.set_equalizer(c.brightness, c.contrast, c.saturation, c.gamma, c.hue)
         else:
-            self.viewer.set_equalizer()
+            self.viewer.set_equalizer(*self.applier.equalizer())
         self._apply_speed()
         self._apply_audio()
 
@@ -922,10 +1476,27 @@ class MainWindow(QMainWindow):
         m.addAction("Open video…", self.open_dialog)
         m.addAction("Pause" if not self.viewer.paused else "Play", self.toggle_play)
         m.addSeparator()
+        m.addAction(self.act_movie)
+        m.addAction("Queue", self._movie_queue)
+        if self.movie.active:
+            m.addMenu(self.m_audio)
+            m.addMenu(self.m_subs)
+            m.addAction("Enhancements…", self._movie_enhance)
+            m.addAction("Full size" if self._mini.active else "Mini player", self.toggle_mini)
+            if not self._mini.active:
+                m.addAction("Fullscreen", self.toggle_fullscreen)
+            self.movie.hold = True
+            m.exec(gpos)
+            self._movie_hold()
+            return
+        m.addSeparator()
         z = m.addMenu("Zoom")
         z.addAction("Fit", self.viewer.zoom_fit)
         for pct in (25, 50, 100, 200, 400, 800, 1600, 3200):
             z.addAction(f"{pct} %", lambda p=pct: self.viewer.zoom_percent_to(p))
+        m.addMenu(self.m_audio)
+        m.addMenu(self.m_subs)
+        m.addSeparator()
         m.addAction(self.act_peep)
         m.addAction(self.act_info)
         m.addAction("Save frame as PNG", self.snapshot)
@@ -936,44 +1507,783 @@ class MainWindow(QMainWindow):
         m.addAction("Fullscreen", self.toggle_fullscreen)
         m.exec(gpos)
 
+    # ---- full screen, borderless unless exclusive was chosen
+    def _fullscreen_kind(self) -> str:
+        return fullscreen.EXCLUSIVE if self.qs.value("fullscreen/kind", "") == fullscreen.EXCLUSIVE else fullscreen.BORDERLESS
+
+    def _set_fullscreen_kind(self, kind: str):
+        on = self.isFullScreen()
+        maxed = self._movie_restore[1] if self.movie.active else (self._fs_restore or (False, False))[1]
+        if on:
+            self._exit_full(maxed)
+        self.qs.setValue("fullscreen/kind", kind)
+        if on:
+            self._enter_full()
+
+    def isFullScreen(self) -> bool:
+        return self._borderless.active or super().isFullScreen()
+
+    def _enter_full(self):
+        if self._fullscreen_kind() == fullscreen.EXCLUSIVE:
+            self.showFullScreen()
+        else:
+            self._borderless.enter()
+
+    def _exit_full(self, maximized: bool):
+        if self._borderless.active:
+            self._borderless.leave(maximized)
+        elif maximized:
+            self.showMaximized()
+        else:
+            self.showNormal()
+
     def toggle_fullscreen(self):
+        if self._mini.active:
+            self.toggle_mini()
+            return
+        if self.movie.active:  # movie mode works in a window too
+            if self.isFullScreen():
+                self._exit_full(self._movie_restore[1])
+            else:
+                self._enter_full()
+            self.movie.refresh()
+            self._update_dim()
+            return
         if self.isFullScreen():
             self.leave_fullscreen()
             return
         self._fs_restore = (self.act_editor.isChecked(), self.isMaximized())
         self._set_editor_visible(False)
         self.menuBar().hide()
+        self.tabs.hide()
         self.statusBar().hide()
-        self.showFullScreen()
+        self._enter_full()
         self._fs_timer.start()
 
     def leave_fullscreen(self):
+        if self.upnext.active:  # Esc first puts away the "Up next" card
+            self.upnext.cancel()
+            return
+        if self.tracks.isVisible() or self.qpanel.is_open or self.epanel.is_open:
+            self.tracks.hide()
+            self.qpanel.close_panel()
+            self.epanel.close_panel()
+            self._movie_hold()
+            return
+        if self._mini.active:
+            self.toggle_mini()
+            return
+        if self.movie.active:
+            self.leave_movie()
+            return
         if not self.isFullScreen():
             return
         self._fs_timer.stop()
         self.transport.show()
         self.viewer.unsetCursor()
         self.menuBar().show()
+        self.tabs.show()
         self.statusBar().show()
         editor, maxed = self._fs_restore or (False, False)
-        self.showMaximized() if maxed else self.showNormal()
+        self._exit_full(maxed)
         self._set_editor_visible(editor)
 
     def _fs_autohide(self):
-        if self.isFullScreen() and not self.transport.underMouse():
+        if self.isFullScreen() and not self.movie.active and not self.transport.underMouse():
             self.transport.hide()
             self.viewer.setCursor(Qt.BlankCursor)
 
     def _on_mouse_activity(self):
-        if self.isFullScreen():
+        if self.isFullScreen() and not self.movie.active:
             if self.transport.isHidden():
                 self.transport.show()
                 self.viewer.unsetCursor()
             self._fs_timer.start()
 
+    # ================================================================ movie mode
+    def _nice_title(self) -> str:
+        stem = Path(self.source_path).stem if self.source_path else ""
+        return stem if " " in stem else re.sub(r"[._]+", " ", stem).strip() or stem
+
+    def toggle_movie(self):
+        self.leave_movie() if self.movie.active else self.enter_movie()
+
+    def _toggle_movie_always(self):
+        self._set_movie_always(self.act_movie_always.isChecked())
+
+    def _set_movie_always(self, on: bool):
+        self.qs.setValue("movie/always", on)
+        self.act_movie_always.setChecked(on)
+        self.browser.btn_movie.setChecked(on)
+
+    def _open_from_browser(self, path: str, start: float | None = None, movie: bool = False):
+        self.open_file(path, start=start, playlist=self.browser.listed())
+        if movie or self.act_movie_always.isChecked():
+            self.enter_movie()
+
+    def enter_movie(self, *_, mini: bool = False):
+        self.act_movie.setChecked(self.movie.active)
+        if self.movie.active:
+            return
+        if not self.source_path:
+            self.open_dialog()
+            if not self.source_path:
+                return
+        if self.pages.currentIndex() == 0:
+            self.show_player()
+        if self.mode == "timeline":
+            self._enter_source_mode()
+        full = self.isFullScreen()
+        editor, maxed = (self._fs_restore or (False, False)) if full else (self.act_editor.isChecked(), self.isMaximized())
+        self._movie_restore = (editor, maxed, full)
+        self._fs_timer.stop()
+        self._reset_shuttle()
+        self._set_peep(False)
+        self._set_info(False)
+        self.viewer.zoom_fit()
+        self.viewer.unsetCursor()
+        self.viewer.overlay.quiet = True
+        self._set_editor_visible(False)
+        for w in (self.menuBar(), self.tabs, self.statusBar(), self.transport):
+            w.hide()
+        self.act_movie.setChecked(True)
+        self.movie.enter()
+        self._movie_sync()
+        if self._loaded == self.source_path:
+            self.movie.show_card(self._nice_title(), f"{length_text(self.viewer.duration)}" if self.viewer.duration else "")
+        for w in (self.skip_button, self.stay_button, self.tracks, self.qpanel, self.epanel, self.upnext, self.still_card):
+            w.raise_()
+        if not full and not mini:
+            self._enter_full()
+        self._movie_hold()
+        self._apply_enh()
+        self._update_dim()
+        self.viewer.setFocus()
+
+    def leave_movie(self):
+        if not self.movie.active:
+            return
+        editor, maxed, full = self._movie_restore
+        if self._mini.active:
+            self._set_mini_layout(False)
+            self._mini.leave()
+        self.movie.leave()
+        self.tracks.hide()
+        self.qpanel.close_panel()
+        self.epanel.close_panel()
+        self._movie_hold()
+        self._after_black = ""
+        self.viewer.overlay.quiet = False
+        self.act_movie.setChecked(False)
+        self.transport.show()
+        self.upnext.lift = 18
+        if full:  # it was full screen before
+            self._fs_restore = (editor, maxed)
+            if not self.isFullScreen():
+                self._enter_full()
+            self._fs_timer.start()
+        else:
+            for w in (self.menuBar(), self.tabs, self.statusBar()):
+                w.show()
+            if self.isFullScreen():
+                self._exit_full(maxed)
+            self._set_editor_visible(editor)
+        self._apply_enh()
+        self._update_dim()
+        self._on_time(self.viewer.time_pos)
+        self.viewer.setFocus()
+
+    def _movie_sync(self):
+        mv, v = self.movie, self.viewer
+        mv.preview.set_video(self.source_path if self.mode == "source" else "", v.duration)
+        mv.title = self._nice_title()
+        i = self.playq.index(self.source_path) if self.source_path else -1
+        mv.subtitle = f"{i + 1} of {len(self.playq)} in the queue" if i >= 0 and len(self.playq) > 1 else ""
+        mv.volume, mv.muted, mv.speed = int(self.base_volume), v.muted, self.global_speed
+        mv.paused = v.paused
+        mv.subs_on = self.transport.btn_cc.isChecked()
+        mv.queued = len(self.playq)
+        mv.ticks = list(self.transport.seek.ticks)
+        if mv.active:
+            mv.has_previous, mv.has_next = self._around()
+        mv.set_time(v.time_pos, v.duration)
+        mv.refresh()
+
+    def _movie_hold(self):
+        panel = next((p for p in (self.qpanel, self.epanel) if p.is_open), None)
+        self.movie.hold = self.tracks.isVisible() or (panel is not None and self.movie.active)
+        self.movie.inset = panel.width() if panel else 0
+        for b in (self.skip_button, self.stay_button):
+            b.inset = self.movie.inset
+            b.lift = 190 if self.movie.active and not self._mini.active else 34
+            if b.isVisible():
+                b.place()
+        self.movie.refresh()
+
+    def _movie_click(self):
+        if self.tracks.isVisible():
+            self.tracks.hide()
+            self._movie_hold()
+            return
+        self.toggle_play()
+
+    def _movie_skip(self, sec: int):
+        self.jump(sec)
+        self.movie.wake()
+        self.movie.pulse("forward" if sec > 0 else "back")
+
+    def _arrow(self, d: int):
+        self._movie_skip(self.movie.skip * d) if self.movie.active else self.step(d)
+
+    def _movie_queue(self):
+        self.tracks.hide()
+        self.epanel.close_panel()
+        self.qpanel.toggle()
+        self._movie_hold()
+
+    def _movie_enhance(self):
+        if self._mini.active:
+            return
+        self.tracks.hide()
+        self.qpanel.close_panel()
+        if not self.epanel.is_open:
+            self.epanel.set_devices(self.viewer.prop("audio-device-list") or [], self.enh["device"])
+            self._on_sleep_changed()
+        self.epanel.toggle()
+        self._movie_hold()
+
+    def _movie_chapters(self, at):
+        m = QMenu(self)
+        now = self.viewer.prop("chapter", -1)
+        for i, c in enumerate(self.viewer.prop("chapter-list", []) or []):
+            t = float(c.get("time") or 0)
+            a = m.addAction(f"{length_text(t) if t >= 1 else '0:00'}    {(c.get('title') or f'Chapter {i + 1}').replace('&', '&&')}")
+            a.setCheckable(True)
+            a.setChecked(i == now)
+            a.triggered.connect(lambda _=False, t=t: self._seek_display(t))
+        self.movie.hold = True
+        m.exec(QPoint(at.x() - m.sizeHint().width() // 2, at.y() - m.sizeHint().height() - 34))
+        self._movie_hold()
+
+    def _digit(self, n: int):
+        if self.movie.active:
+            self._seek_display(self.viewer.duration * n / 10)
+            self.movie.wake()
+        elif n == 0:
+            self.viewer.zoom_fit()
+        elif n in (1, 2, 4, 8):
+            self.viewer.zoom_percent_to(n * 100)
+
+    # ---- mini player
+    def toggle_mini(self):
+        if self._mini.active:
+            self._set_mini_layout(False)  # first: Qt grows the window to fit, then its old place is restored
+            self._mini.leave()
+            if self._mini_was_full and self.movie.active:
+                self._enter_full()
+            elif self.movie.active and not self._mini_was_movie:
+                self.leave_movie()
+            self._update_dim()
+            return
+        if not self.source_path:
+            return
+        if self.pages.currentIndex() == 0:
+            self.show_player()
+        self._mini_was_movie = self.movie.active
+        self._mini_was_full = self.isFullScreen()
+        if self._mini_was_full:
+            self._exit_full(self._movie_restore[1] if self.movie.active else (self._fs_restore or (False, False))[1])
+        if not self.movie.active:
+            self.enter_movie(mini=True)
+        self._set_mini_layout(True)
+        dw, dh, *_ = self.viewer._display_dims()
+        ratio = dw / dh if dw > 0 and dh > 0 else 16 / 9
+        area = (self.screen()).availableGeometry()
+        width = min(480, area.width() // 3) if ratio >= 1 else int(min(480, area.height() // 2) * ratio)
+        self._mini.enter(width, max(180, int(width / ratio)))
+        self._update_dim()
+
+    def _set_mini_layout(self, on: bool):
+        p = QSizePolicy.Ignored if on else QSizePolicy.Preferred
+        self.browser.setSizePolicy(p, p)  # the hidden media browser would keep the window from getting this small
+        self.pages.updateGeometry()
+        for lay in (self.centralWidget().layout(), self.layout()):
+            lay.invalidate()
+            lay.activate()
+        self.movie.compact = on
+        for panel in (self.qpanel, self.epanel):
+            panel.close_panel()
+        self.tracks.hide()
+        self._movie_hold()
+        self.movie.refresh()
+
+    def _on_paused_outside(self, paused: bool):
+        self.still.reset()
+        if not paused and self.pages.currentIndex() == 0:
+            self.show_player(resume=False)
+
+    # ================================================================ Windows' media controls
+    def _media_touch(self, *_):
+        if not self._media_timer.isActive() and not self._closing:
+            self._media_timer.start()
+
+    def _media_update(self):
+        mk, v = self.media_keys, self.viewer
+        if self._closing:
+            return
+        if not self.enh["media_controls"]:
+            self._media_tick.stop()
+            mk.stop()
+            return
+        if not v.has_file:
+            self._media_tick.stop()
+            self._media_shown = ()
+            mk.hide()
+            return
+        source = self.mode == "source"
+        moving = not v.paused and not v.eof and not (source and self._broken == self.source_path)
+        if moving != self._media_tick.isActive():
+            self._media_tick.start() if moving else self._media_tick.stop()
+        picture = None
+        if source and self.source_path:
+            picture = next((f for f in (thumbnail_file(self.source_path, n) for n in (THUMB_WIDTH, 192)) if f.exists()), None)
+        music = source and self._loaded == self.source_path and self._audio_only()
+        shown = (self.source_path if source else "", music, str(picture))
+        if shown != self._media_shown:
+            self._media_shown = shown
+            try:
+                data = picture.read_bytes() if picture is not None else b""
+            except OSError:
+                data = b""
+            mk.describe(self._nice_title() if source else "Timeline", music=music, picture=data)
+        before, after = self._around() if source and not self.act_editor.isChecked() else (False, False)
+        pos, dur = self._display_pos_dur()
+        mk.show(PLAYING if moving else PAUSED, pos, dur, v.speed, after, before)
+
+    def _on_media_key(self, what: str):
+        v = self.viewer
+        if self._closing:
+            return
+        self.still.reset()
+        if what == "show":
+            if self.isMinimized():
+                self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+            self.raise_()
+            self.activateWindow()
+        elif what in ("next", "previous"):
+            if QApplication.activeModalWidget() is None and self.mode == "source" and not self.act_editor.isChecked():
+                self.step_video(1 if what == "next" else -1)
+        elif not v.has_file:
+            return
+        elif what == "play":
+            if self.upnext.active:
+                self.upnext.btn_play.click()
+                return
+            if not self.still_card.isHidden():
+                self.still_card.yes.click()
+                return
+            if self.pages.currentIndex() == 0:
+                if QApplication.activeModalWidget() is not None:
+                    return
+                self.show_player(resume=False)
+            self._reset_shuttle()
+            if self.movie.active and v.paused:
+                self.movie.wake()
+                self.movie.pulse("play")
+            v.set_paused(False)
+        elif what in ("pause", "stop"):
+            self._reset_shuttle()
+            if self.movie.active and not v.paused:
+                self.movie.wake()
+                self.movie.pulse("pause")
+            v.set_paused(True)
+            if what == "stop":  # the place is kept; the video stays where it is
+                self._save_position()
+                self._place_timer.start()
+        elif what in ("forward", "rewind"):
+            self.jump(self.movie.skip if what == "forward" else -self.movie.skip)
+        self._media_touch()
+
+    def _on_media_seek(self, t: float):
+        if self.viewer.has_file and not self._closing:
+            self.still.reset()
+            self._seek_display(max(0.0, min(self._display_pos_dur()[1], t)))
+
+    # ================================================================ accessibility
+    def show_access(self, page: str = "Seeing"):
+        d = self._access_dialog
+        if d is None:
+            d = self._access_dialog = AccessDialog(self.access, self, self.scale)
+            d.restartRequested.connect(self._restart)
+            d.testVoice.connect(lambda: self.speaker.say("Subtitles will be read like this.", "", self.access["speak_rate"],
+                                                         self.access["speak_volume"]))
+        d.show_page(page)
+        d.refresh()
+        d.show()
+        d.raise_()
+        d.activateWindow()
+
+    def _restart(self):
+        """Starts the player anew, with the video that's open."""
+        args = [self.source_path] if self.source_path and self.mode == "source" and self.pages.currentIndex() == 1 else []
+        if not getattr(sys, "frozen", False):
+            args.insert(0, os.path.abspath(sys.argv[0]))
+        if self._access_dialog is not None:
+            self._access_dialog.close()
+        if self.close():
+            QProcess.startDetached(sys.executable, args)
+
+    def _apply_access(self):
+        a = self.access
+        self.movie.hide_after = access.HIDE_AFTER.get(a["hide"], 2.6)
+        self.movie.skip = int(a["skip"])
+        self.upnext.patience = a["patience"] if a["patience"] in ("normal", "long", "wait") else "normal"
+        self.viewer.overlay.patience = 1.0 if a["patience"] == "normal" else 2.5
+        self.single_keys.set(self.actions(), a["single_keys"])
+        if theme.set_contrast(QApplication.instance(), a.high_contrast):
+            for i, name in enumerate(("library", "video")):
+                self.tabs.setTabIcon(i, theme.glyph_icon(name))
+            self._set_update_badge(self._update_info)
+            for w in QApplication.allWidgets():
+                w.update()
+        self.applier.apply_captions()
+        self.viewer.set_flash_guard(a["flash"])
+        self._apply_enh()
+        self.movie.refresh()
+
+    def _on_access_changed(self, key: str):
+        self._apply_access()
+        if key in ("described", "sdh", "subs_always", "speak", "*"):
+            self._prefer_tracks()
+        if not self.access["speak"]:
+            self.speaker.stop()
+
+    def _prefer_tracks(self):
+        """Described sound and the right captions, if they're wished for."""
+        v, a = self.viewer, self.access
+        if self.mode != "source" or not self._loaded:
+            return
+        sound = v.tracks("audio")
+        lang = next((t.get("lang") or "" for t in sound if t.get("selected")), "")
+        if a["described"]:
+            t = access.described_track(sound)
+            if t is not None and not t.get("selected"):
+                v.set_prop("aid", str(t["id"]))
+                v.overlay.osd("Audio description", 2)
+        subs = v.tracks("sub")
+        now = next((t for t in subs if t.get("selected")), None)
+        if a["subs_always"] or a["speak"] or (a["sdh"] and now is not None):
+            t = access.caption_track(subs, a["sdh"], (now or {}).get("lang") or lang)
+            if t is not None and not t.get("selected"):
+                v.set_prop("sid", str(t["id"]))
+            if t is not None and (a["subs_always"] or a["speak"]):
+                v.set_prop("sub-visibility", "yes")
+
+    def _on_sub_text(self, text: str):
+        a = self.access
+        if not a["speak"] or self.viewer.paused or not text.strip():
+            return
+        lang = next((t.get("lang") or "" for t in self.viewer.tracks("sub") if t.get("selected")), "")
+        self.speaker.say(text, lang, a["speak_rate"], a["speak_volume"])
+
+    def _tab(self):
+        """In the editor, Tab on the video switches between source and timeline; everywhere else it goes to the next control."""
+        f = QApplication.focusWidget()
+        if (self.act_editor.isChecked() or self.mode == "timeline") and (f is None or f in (self.viewer, self.tlv, self)):
+            self.toggle_view_mode()
+        else:
+            self.focusNextPrevChild(True)
+
+    def _next_area(self, step: int):
+        """F6: from one part of the window to the next."""
+        if self.pages.currentIndex() == 0:
+            b = self.browser
+            areas = [(self.tabs, self.tabs), (b.tree, b.tree), (b.search, b.search), (b.grid, b.grid)]
+        elif self.movie.active:
+            areas = [(self.viewer, None), (self.movie._spots["play"], self.movie)]
+            areas += [(p._first(), p) for p in (self.qpanel, self.epanel) if p.is_open and p._first() is not None]
+        else:
+            areas = [(self.viewer, None), (self.transport.btn_play, self.transport), (self.tabs, self.tabs)]
+            areas += [(p._first(), p) for p in (self.qpanel, self.epanel) if p.is_open and p._first() is not None]
+            for zone in (self.pool, self.inspector, self.tlpanel):
+                first = next((w for w in zone.findChildren(QWidget) if w.focusPolicy() & Qt.TabFocus and w.isVisible() and w.isEnabled()),
+                             None)
+                if zone.isVisible() and first is not None:
+                    areas.append((first, zone))
+        areas = [(w, zone) for w, zone in areas if w.isVisible() and w.isEnabled()]
+        if not areas:
+            return
+        f = QApplication.focusWidget()
+        here = next((i for i, (w, zone) in enumerate(areas) if f is not None and (f is w or (zone is not None and (
+            f is zone or zone.isAncestorOf(f))))), -1 if step > 0 else 0)
+        areas[(here + step) % len(areas)][0].setFocus(Qt.TabFocusReason)
+
+    # ================================================================ enhancements
+    def _enh_wanted(self) -> bool:
+        return self.mode == "source" and (self.movie.active or (self.enh["everywhere"] and not self.act_editor.isChecked()))
+
+    def _apply_enh(self):
+        on = self._enh_wanted()
+        self.applier.apply(on, self.screen().refreshRate() if self.screen() else 60.0)
+        self.movie.enhanced = on and any(self.enh[k] != d for k, d in (
+            ("night", "off"), ("voices", "off"), ("headphones", False), ("preset", "original"), ("fit", "whole"), ("glow", 0),
+            ("motion", "off"), ("hdr", "auto")))
+        self.movie.refresh()
+        if on and self.enh["fit"] == "bars" and self._loaded:
+            self._want_crop()
+
+    def _on_enh_changed(self, key: str):
+        if key in ("device", "passthrough", "deinterlace", "*"):
+            self.applier.apply_general()
+        if key in ("dim", "*"):
+            self._update_dim(show=True)
+        if key in ("remember_queue", "*"):
+            self._save_queue()
+        if key in ("media_controls", "*"):
+            self._media_shown = ()
+            self._media_update()
+        if key in ("skip_intro", "skip_credits", "*"):
+            self._look_for_segments()
+        self._apply_enh()
+
+    def _after_load(self, path: str):
+        if path != self.source_path or self._loaded != path:
+            return
+        self._apply_enh()
+        self._look_for_segments()
+
+    def _want_crop(self):
+        known = self.crops.known(self.source_path)
+        if known is not None:
+            self._on_crop(self.source_path, known)
+            return
+        vp = self.viewer.vparams
+        self.crops.look(self.source_path, self.viewer.duration, int(vp.get("w") or 0), int(vp.get("h") or 0))
+
+    def _on_crop(self, path: str, crop: str):
+        if path == self.source_path and self.applier.crop != crop:
+            self.applier.crop = crop
+            self.applier.apply(self._enh_wanted())
+
+    # ---- intros and credits
+    def _look_for_segments(self):
+        if self.mode != "source" or not self._loaded or (self.enh["skip_intro"] == "off" and self.enh["skip_credits"] == "off"):
+            self.skipper.set([])
+            return
+        v = self.viewer
+        segs = from_chapters(v.prop("chapter-list", []) or [], v.duration)
+        self.skipper.set(segs)
+        if not any(s.kind == "intro" for s in segs) and not self._audio_only():
+            self.segfinder.look(self.source_path, v.duration)
+
+    def _on_segments(self, path: str, segs: list):
+        if path == self.source_path and segs:
+            have = {s.kind for s in self.skipper.segments}
+            self.skipper.set(self.skipper.segments + [s for s in segs if s.kind not in have])
+
+    def _on_skip_offer(self, text: str):
+        if text and not self._mini.active:
+            self._movie_hold()
+            self.skip_button.offer(text)
+        else:
+            self.skip_button.hide()
+
+    def _on_skip(self, t: float, kind: str):
+        v = self.viewer
+        nxt = self._neighbour(1) if kind == "credits" and t > v.duration - 15 and self.access["patience"] != "wait" else None
+        if nxt and (self.playq.following(self.source_path) or self.act_autoplay.isChecked()) and self.sleep.mode != -1:
+            self.positions.mark(self.source_path, True)
+            self._loaded = ""  # this video is finished; its position isn't kept
+            self._advance(nxt)
+            return
+        self._seek_display(t)
+        self.viewer.overlay.osd("Skipped the intro" if kind == "intro" else "Skipped the credits", 1.5)
+
+    # ---- subtitles when they're needed
+    def _subs_shown(self) -> bool:
+        v = self.viewer
+        return v.prop("sub-visibility") is not False and any(t.get("selected") for t in v.tracks("sub"))
+
+    def _start_smart_subs(self, until: float | None):
+        v = self.viewer
+        if not self.enh["smart_subs"] or self.mode != "source" or self.act_editor.isChecked() or not v.tracks("sub"):
+            return
+        if self._smart_subs is not None:
+            if until is not None and self._smart_subs[0] is not None:
+                self._smart_subs = (max(until, self._smart_subs[0]), *self._smart_subs[1:])
+            return
+        if self._subs_shown():
+            return
+        sel = next((t["id"] for t in v.tracks("sub") if t.get("selected")), None)
+        self._smart_subs = (until, sel, v.prop("sub-visibility"))
+        if sel is None:
+            v.set_prop("sid", str(v.tracks("sub")[0]["id"]))
+        v.set_prop("sub-visibility", "yes")
+
+    def _end_smart_subs(self):
+        if self._smart_subs is None:
+            return
+        _, sel, vis = self._smart_subs
+        self._smart_subs = None
+        self.viewer.set_prop("sid", "no" if sel is None else str(sel))
+        self.viewer.set_prop("sub-visibility", "no" if vis is False else "yes")
+
+    def _smart_subs_back(self, pos: float):
+        if self.movie.active or self.enh["everywhere"]:
+            self._start_smart_subs(pos + 4.0)
+
+    def _on_muted(self, muted: bool):
+        if muted and (self.movie.active or self.enh["everywhere"]):
+            self._start_smart_subs(None)
+        elif not muted and self._smart_subs is not None and self._smart_subs[0] is None:
+            self._end_smart_subs()
+
+    # ---- sleep timer, still watching, other monitors, the queue between sessions
+    def _on_sleep_changed(self):
+        self.epanel.set_sleep(self.sleep.mode, self.sleep.left)
+        left = self.sleep.left
+        self.movie.sleep_text = (f"Sleep in {int(left // 60) + 1} min" if self.sleep.mode > 0
+                                 else "Stops after this video" if self.sleep.mode == -1 else "")
+        self.movie.refresh()
+        if self.sleep.mode == 0:
+            self.stay_button.hide()
+        elif self.sleep.mode > 0:
+            QTimer.singleShot(20000, lambda: self._on_sleep_changed() if self.sleep.mode > 0 else None)
+
+    def _on_sleep_fading(self, gain: float):
+        self._sleep_gain = gain
+        self._apply_audio()
+
+    def _on_sleep_done(self):
+        self.stay_button.hide()
+        self.viewer.set_paused(True)
+        self._sleep_gain = 1.0
+        self._apply_audio()
+        self._save_position()
+        self.upnext.cancel()
+        self.viewer.overlay.osd("Sleep timer: paused", 6)
+
+    def _on_still(self, yes: bool):
+        self.movie.still = False
+        self.still.reset()
+        path, self._still_next = self._still_next, ""
+        if not yes:
+            self.show_browser()
+        elif path:
+            self._advance(path)
+
+    def _update_dim(self, show: bool = False):
+        on = (self.movie.active and self.isFullScreen() and not self._mini.active and not self.isMinimized()
+              and QApplication.applicationState() == Qt.ApplicationActive)
+        self.dimmer.set(self.enh["dim"] / 100 if on else 0.0)
+
+    def _save_queue(self):
+        self.qstore.save(self.playq.items if self.enh["remember_queue"] else [])
+
+    def _movie_tracks(self, at):
+        if self.tracks.isVisible():
+            self.tracks.hide()
+            self._movie_hold()
+            return
+        v, own = self.viewer, self._own_captions()
+        cols = []
+        for kind, prop in (("audio", "aid"), ("sub", "sid")):
+            tracks = v.tracks(kind)
+            off = not any(t.get("selected") for t in tracks) or (kind == "sub" and v.prop("sub-visibility") is False)
+
+            def choose(value, prop=prop):
+                self._choose_track(prop, value)
+                self.tracks.hide()
+                self._movie_hold()
+            cols.append([("Off", off, lambda c=choose: c("no"))]
+                        + [(self._track_label(t, own).replace("&&", "&"), bool(t.get("selected")) and not off,
+                            lambda c=choose, i=t["id"]: c(str(i))) for t in tracks])
+        self.tracks.btn_make.setVisible(captions.available() and self.captions.running is None)
+        by_keyboard = self.movie.keyboard_at() == "tracks"
+        self.tracks.fill(cols)
+        self.tracks.popup(at)
+        if by_keyboard:
+            self.tracks.lists[1].setFocus(Qt.TabFocusReason)
+        self._movie_hold()
+
+    def _movie_captions(self):
+        self.tracks.hide()
+        self.movie.hold = True
+        self.create_captions()
+        self._movie_hold()
+
+    def _movie_speed(self, at):
+        m = QMenu(self)
+        g = QActionGroup(m)
+        for pct in (50, 75, 90, 100, 110, 125, 150, 175, 200):
+            a = m.addAction("Normal" if pct == 100 else f"{pct / 100:g}×")
+            a.setCheckable(True)
+            a.setChecked(abs(self.global_speed * 100 - pct) < 0.5)
+            a.triggered.connect(lambda _=False, p=pct: self.transport.speed.setValue(p))
+            g.addAction(a)
+        self.movie.hold = True
+        m.exec(QPoint(at.x() - m.sizeHint().width() // 2, at.y() - m.sizeHint().height() - 34))
+        self._movie_hold()
+
+    # ---- the queue
+    def queue_add(self, files: list[str], next_: bool = False):
+        files = [f for f in self._expand(files) if not paths.is_subtitle_file(f) and not f.lower().endswith(".egproj")]
+        if not files:
+            return
+        self.playq.add(files, after=self.source_path if next_ else None)
+        n = len(self.playq)
+        what = "Plays next" if next_ else "Added to the queue" if len(files) == 1 else f"Added {len(files)} videos to the queue"
+        self.statusBar().showMessage(f"{what}   ·   {n} in the queue", 4000)
+        if self.pages.currentIndex() == 1:
+            self.viewer.overlay.osd(f"{what}  ·  {n} in the queue", 1.8)
+
+    def queue_dialog(self):
+        files, _ = QFileDialog.getOpenFileNames(self, "Add to the queue", self.qs.value("last_dir", str(Path.home() / "Videos")),
+                                                paths.media_file_filter())
+        if files:
+            self.queue_add(files)
+
+    def play_queue(self, files: list[str]):
+        if files:
+            self.playq.clear()
+            self.playq.add(files)
+        first = self.playq.following("") or next((f for f in self.playq.items if os.path.exists(f)), None)
+        if first:
+            self.open_file(first)
+            if self.act_movie_always.isChecked():
+                self.enter_movie()
+
+    def _play_queued(self, path: str):
+        if not os.path.exists(path):
+            self.playq.remove([path])
+        elif norm(path) != norm(self.source_path or "\\"):
+            self._advance(path)
+
+    def _advance(self, path: str):
+        if self.movie.active:  # through black, like a cut between two films
+            self._after_black = path
+            self.movie.fade_to_black()
+        else:
+            self.open_file(path)
+
+    def _movie_black(self):
+        path, self._after_black = self._after_black, ""
+        if path:
+            self.open_file(path)
+        QTimer.singleShot(5000 if path else 0, self.movie.fade_in)  # whatever happens, it doesn't stay black
+
+    def _on_queue(self):
+        self.qpanel.set_current(self.source_path)
+        self.transport.set_queue(len(self.playq))
+        self._queue_timer.start()
+        self._movie_sync()
+        self._media_touch()
+
     def toggle_editor(self):
         self._set_editor_visible(self.act_editor.isChecked())
         self.qs.setValue("editor", self.act_editor.isChecked())
+        self._apply_enh()
+        self._media_touch()
 
     def _set_editor_visible(self, on: bool):
         self.pool.setVisible(on)
@@ -1004,6 +2314,325 @@ class MainWindow(QMainWindow):
         d = Path(self.qs.value("snapshot_dir", str(Path.home() / "Pictures" / "EG Player")))
         d.mkdir(parents=True, exist_ok=True)
         return str(d)
+
+    # ================================================================ audio and subtitle tracks
+    @staticmethod
+    def _track_label(t: dict, own: tuple[str, ...] = ()) -> str:
+        file = t.get("external-filename") or ""
+        lang = t.get("lang") or ""
+        mine = bool(file) and norm(file) in {norm(f) for f in own}
+        code = QLocale.codeToLanguage(lang.split("-")[0]) if lang and lang != "und" else QLocale.AnyLanguage
+        name = QLocale.languageToString(code) if code not in (QLocale.AnyLanguage, QLocale.C) else ""
+        if mine:
+            bits = [captions.TITLE, name]
+        elif file:
+            bits = [os.path.basename(file)]
+        else:
+            bits = [name, t.get("title") or ""]
+        if t.get("type") == "audio":
+            bits.append((t.get("codec") or "").upper())
+            n = t.get("demux-channel-count") or 0
+            bits.append({1: "mono", 2: "stereo", 6: "5.1", 8: "7.1"}.get(n, f"{n} channels" if n else ""))
+        if t.get("forced"):
+            bits.append("forced")
+        return ("  ·  ".join(b for b in bits if b) or f"Track {t.get('id')}").replace("&", "&&")
+
+    def _own_captions(self) -> tuple[str, ...]:
+        """Files of this video's automatic captions: finished, and being made."""
+        if not self.source_path:
+            return ()
+        run = self.captions.running
+        return (str(captions.srt_for(self.source_path)), *([run.live] if run is not None else []))
+
+    def _fill_tracks(self, m: QMenu, kind: str, prop: str, off: str, own: tuple[str, ...] = ()):
+        tracks = self.viewer.tracks(kind)
+        hidden = kind == "sub" and self.viewer.prop("sub-visibility") is False
+        g = QActionGroup(m)
+        a = m.addAction(off)
+        a.setCheckable(True)
+        a.setChecked(hidden or not any(t.get("selected") for t in tracks))
+        a.triggered.connect(lambda _=False: self._choose_track(prop, "no"))
+        g.addAction(a)
+        for t in tracks:
+            a = m.addAction(self._track_label(t, own))
+            a.setCheckable(True)
+            a.setChecked(bool(t.get("selected")) and not hidden)
+            a.triggered.connect(lambda _=False, i=t["id"]: self._choose_track(prop, str(i)))
+            g.addAction(a)
+        if not tracks:
+            m.addAction("No subtitles in this video" if kind == "sub" else "No sound in this video").setEnabled(False)
+
+    def _choose_track(self, prop: str, value: str):
+        if prop == "sid" and value != "no":
+            self.viewer.set_prop("sub-visibility", "yes")
+        self.viewer.set_prop(prop, value)
+
+    @staticmethod
+    def _empty_menu(m: QMenu):
+        m.clear()
+        for old in (*m.findChildren(QMenu), *m.findChildren(QActionGroup)):
+            old.deleteLater()
+
+    def _fill_audio_menu(self):
+        m = self.m_audio
+        self._empty_menu(m)
+        self._fill_tracks(m, "audio", "aid", "Off")
+        m.addSeparator()
+        m.addAction(self.act_aid)
+        t = m.addMenu("Timing")
+        self._fill_timing(t, "audio-delay", self.act_adelay)
+
+    def _fill_subs_menu(self):
+        m = self.m_subs
+        self._empty_menu(m)
+        self._fill_tracks(m, "sub", "sid", "Off", self._own_captions())
+        m.addSeparator()
+        m.addAction(self.act_subs)
+        m.addAction(self.act_sid)
+        m.addAction(self.act_load_subs)
+        m.addSeparator()
+        run = self.captions.running
+        if run is not None:
+            m.addAction(f"Stop creating captions ({self._caption_progress:.0%})", self.captions.stop)
+        else:
+            m.addAction(self.act_make_caps)
+        self.act_make_caps.setEnabled(self.mode == "source" and bool(self.source_path))
+        self.act_auto_caps.setChecked(bool(self.qs.value("captions/auto", False, type=bool)))
+        m.addAction(self.act_auto_caps)
+        self.act_save_caps.setEnabled(bool(self.source_path and captions.finished_captions(self.source_path)))
+        m.addAction(self.act_save_caps)
+        m.addSeparator()
+        m.addAction(self.act_caption_style)
+        self._fill_timing(m.addMenu("Timing"), "sub-delay", self.act_sdelay)
+        s = m.addMenu("Size")
+        scale = self.access["sub_scale"] / 100
+        g = QActionGroup(s)
+        for pct in (60, 80, 100, 125, 150, 200):
+            a = s.addAction(f"{pct} %")
+            a.setCheckable(True)
+            a.setChecked(abs(scale * 100 - pct) < 1)
+            a.triggered.connect(lambda _=False, p=pct: self._set_sub_scale(p / 100))
+            g.addAction(a)
+
+    def _fill_timing(self, m: QMenu, prop: str, steps: list[QAction]):
+        now = float(self.viewer.prop(prop, 0.0) or 0.0)
+        m.addActions(steps)
+        m.addAction("Set…", lambda: self._ask_delay(prop))
+        a = m.addAction(f"Back to normal   ({now:+.1f} s now)" if abs(now) > 0.001 else "Back to normal",
+                        lambda: self._shift(prop, None))
+        a.setEnabled(abs(now) > 0.001)
+
+    def _shift(self, prop: str, step: float | None):
+        """Subtitles / sound earlier or later by `step` seconds; None: back to normal."""
+        v = 0.0 if step is None else round(float(self.viewer.prop(prop, 0.0) or 0.0) + step, 3)
+        self.viewer.set_prop(prop, f"{v:.3f}")
+        what = "Subtitles" if prop == "sub-delay" else "Sound"
+        self.viewer.overlay.osd(f"{what} {abs(v):.1f} s {'later' if v > 0 else 'earlier'}" if abs(v) > 0.001
+                                else f"{what}: normal timing")
+
+    def _ask_delay(self, prop: str):
+        what = "subtitles" if prop == "sub-delay" else "sound"
+        v, ok = QInputDialog.getDouble(self, "Timing", f"Show the {what} later by (seconds, negative = earlier):"
+                                       if prop == "sub-delay" else "Play the sound later by (seconds, negative = earlier):",
+                                       float(self.viewer.prop(prop, 0.0) or 0.0), -600, 600, 2)
+        if ok:
+            self.viewer.set_prop(prop, "0")
+            self._shift(prop, v)
+
+    def _set_sub_scale(self, scale: float):
+        self.access.set("sub_scale", int(round(scale * 100)))
+
+    def _cycle(self, prop: str):
+        self.viewer.cmd("cycle", prop)
+        kind = "audio" if prop == "aid" else "sub"
+        t = next((t for t in self.viewer.tracks(kind) if t.get("selected")), None)
+        label = self._track_label(t, self._own_captions()).replace("&&", "&") if t else "off"
+        self.viewer.overlay.osd(f"{'Sound' if kind == 'audio' else 'Subtitles'}: {label}", 1.8)
+
+    def toggle_subs(self):
+        v = self.viewer
+        if not v.has_file:
+            return
+        tracks = v.tracks("sub")
+        if not tracks:
+            v.overlay.osd("No subtitles  ·  Subtitles menu → Create captions", 2.5)
+            return
+        on = v.prop("sub-visibility") is not False and any(t.get("selected") for t in tracks)
+        if on:
+            v.set_prop("sub-visibility", "no")
+        else:
+            v.set_prop("sub-visibility", "yes")
+            if not any(t.get("selected") for t in tracks):
+                v.set_prop("sid", str(tracks[0]["id"]))
+        v.overlay.osd("Subtitles off" if on else "Subtitles on")
+
+    def _update_cc(self):
+        v = self.viewer
+        self.transport.set_subtitles(v.prop("sub-visibility") is not False
+                                     and any(t.get("selected") for t in v.tracks("sub")))
+        self._movie_sync()
+
+    def load_subtitles(self):
+        if self.mode != "source" or not self.source_path:
+            self.viewer.overlay.osd("Open a video first")
+            return
+        exts = " ".join(f"*.{e}" for e in sorted(paths.SUB_EXTS))
+        files, _ = QFileDialog.getOpenFileNames(self, "Load subtitles", os.path.dirname(self.source_path),
+                                                f"Subtitles ({exts});;All files (*.*)")
+        if files:
+            self._add_subtitles(files)
+
+    def _add_subtitles(self, files: list[str]):
+        if self.mode != "source" or not self.viewer.has_file:
+            self.statusBar().showMessage("Open the video first, then drop its subtitles on it", 5000)
+            self.viewer.overlay.osd("Open the video first, then add its subtitles", 2.5)
+            return
+        self.show_player()
+        self.viewer.set_prop("sub-visibility", "yes")
+        bad = [f for f in files if not self.viewer.add_subtitle(f)]
+        self.viewer.overlay.osd(f"Can't read {os.path.basename(bad[0])}" if bad else "Subtitles added", 2)
+
+    def _attach_subtitles(self):
+        """After a video was opened: subtitles dropped with it, its captions from earlier, or new captions."""
+        v, path = self.viewer, self.source_path
+        subs, self._pending_subs = self._pending_subs, []
+        own = Path(path).stem.lower()
+        for t in v.tracks("sub"):  # mpv also takes "Film 10.srt" for "Film 1"
+            name = os.path.basename(t.get("external-filename") or "").lower()
+            if name and (not name.startswith(own) or name[len(own):len(own) + 1].isalnum()):
+                v.cmd("sub-remove", str(t["id"]))
+        for f in subs:
+            v.add_subtitle(f)
+        tracks = v.tracks("sub")
+        run = self.captions.running
+        if run is not None and norm(run.path) == norm(path):
+            if os.path.exists(run.live):
+                v.add_subtitle(run.live, captions.TITLE)
+            return
+        have = captions.finished_captions(path)
+        if have:
+            mine = re.escape(Path(path).stem) + r"\.auto\.\w+\.srt$"  # a copy next to the video, loaded already
+            if not any(re.search(mine, t.get("external-filename") or "", re.I) for t in tracks):
+                v.add_subtitle(str(have[0]), captions.TITLE, have[1], select=not any(t.get("selected") for t in tracks))
+        elif not tracks and bool(self.qs.value("captions/auto", False, type=bool)):
+            QTimer.singleShot(1500, lambda: self._auto_captions(path))
+
+    # ---------------------------------------------------------------- automatic captions
+    def create_captions(self):
+        if self.mode != "source" or not self.source_path or not self.viewer.has_file:
+            self.viewer.overlay.osd("Open a video first")
+            return
+        if not captions.available():
+            QMessageBox.information(self, "Create captions", "The speech engine isn't installed with this copy of EG Player. "
+                                    "Run setup.ps1, or install EG Player again.")
+            return
+        if not self.viewer.tracks("audio"):
+            self.viewer.overlay.osd("This video has no sound")
+            return
+        run = self.captions.running
+        if run is not None and not run.auto and QMessageBox.question(
+                self, "Create captions", f"Captions for “{Path(run.path).name}” are still being made "
+                f"({self._caption_progress:.0%}). Stop them and start this video?") != QMessageBox.Yes:
+            return
+        dlg = CaptionsDialog(self.qs, self.source_path, self)
+        if dlg.exec() == QDialog.Accepted:
+            self._start_captions(dlg.lang.currentData(), auto=False)
+
+    def _start_captions(self, language: str, auto: bool):
+        v = self.viewer
+        if self._loaded != self.source_path or v.duration <= 0:
+            return
+        key = self.qs.value("captions/model", captions.default_model())
+        if key not in captions.MODELS or not captions.has_model(key):
+            return
+        track = next((t for t in v.tracks("audio") if t.get("selected") and not t.get("external")), None)
+        stream = track.get("ff-index") if track else None
+        self.captions.start(captions.Request(
+            path=self.source_path, duration=v.duration, start=0.0 if v.eof else v.time_pos, stream=stream,
+            language=language, model=key, auto=auto, beside=bool(self.qs.value("captions/beside", False, type=bool)),
+            translate=captions.MODELS[key].translates and bool(self.qs.value("captions/translate", False, type=bool))))
+
+    def _auto_captions(self, path: str):
+        run = self.captions.running
+        if (path == self.source_path and self._loaded == path and self.mode == "source" and captions.available()
+                and (run is None or run.auto) and not self._audio_only() and self.viewer.duration >= 10
+                and self.viewer.tracks("audio") and not self.viewer.tracks("sub")):
+            self._start_captions("auto", auto=True)
+
+    def _toggle_auto_captions(self):
+        on = self.act_auto_caps.isChecked()
+        if on and not captions.available():
+            self.create_captions()
+            on = False
+        elif on and not captions.has_model(self.qs.value("captions/model", captions.default_model())):
+            on = CaptionsDialog(self.qs, "", self).exec() == QDialog.Accepted
+        self.qs.setValue("captions/auto", on)
+        self.act_auto_caps.setChecked(on)
+        if on and self.mode == "source" and self.source_path and not self.viewer.tracks("sub"):
+            self._auto_captions(self.source_path)
+
+    def _is_current(self, req) -> bool:
+        return self.mode == "source" and bool(self.source_path) and norm(req.path) == norm(self.source_path)
+
+    def _on_captions_started(self, req):
+        power.keep_awake("captions", system=True)
+        self._on_captions_progress(req, 0.0)
+        self.btn_captions.setToolTip(f"Captions for {Path(req.path).name}. Click to stop.")
+        self.btn_captions.show()
+        if self._is_current(req):
+            self.viewer.overlay.osd("Creating captions: they appear as they're ready", 3)
+
+    def _on_captions_progress(self, req, frac: float):
+        self._caption_progress = frac
+        self.btn_captions.setText(f"Creating captions  {frac:.0%}")
+
+    def _on_captions_updated(self, req, srt: str):
+        if self._is_current(req) and self._loaded == self.source_path:
+            first = self.viewer.subtitle_track(srt) is None
+            if first:  # new ones take over from earlier ones
+                self.viewer.set_prop("sub-visibility", "yes")
+            self.viewer.add_subtitle(srt, captions.TITLE, select=first)
+
+    def _on_captions_finished(self, req, srt: str, msg: str):
+        power.keep_awake("captions")
+        self.btn_captions.hide()
+        if self._is_current(req):
+            live = self.viewer.subtitle_track(req.live)
+            if srt:
+                self.viewer.add_subtitle(srt, captions.TITLE, captions.language_of(srt),
+                                         select=live is None or bool(live.get("selected")))
+            if live is not None:
+                self.viewer.cmd("sub-remove", str(live["id"]))
+        if msg:
+            if self._is_current(req):
+                self.viewer.overlay.osd(msg, 4)
+            self.statusBar().showMessage(f"{Path(req.path).name}: {msg}", 10000)
+
+    def save_captions(self):
+        have = captions.finished_captions(self.source_path) if self.source_path else None
+        if not have:
+            return
+        p = Path(self.source_path)
+        out, _ = QFileDialog.getSaveFileName(self, "Save the captions", str(p.with_name(f"{p.stem}.{have[1] or 'und'}.srt")),
+                                             "Subtitles (*.srt)")
+        if out:
+            try:
+                Path(out).write_bytes(have[0].read_bytes())
+                self.statusBar().showMessage(f"Saved {out}", 8000)
+            except OSError as e:
+                QMessageBox.warning(self, "Save the captions", str(e))
+
+    def _remove_models(self):
+        size = captions.models_size()
+        if not size:
+            QMessageBox.information(self, "Speech models", "No speech models are downloaded.")
+            return
+        if QMessageBox.question(self, "Speech models", f"Remove the downloaded speech models and free {mb(size)}? Captions "
+                                "already made stay. The next captions need the download again.") == QMessageBox.Yes:
+            self.captions.stop()
+            freed = captions.remove_models()
+            self.qs.setValue("captions/auto", False)
+            self.statusBar().showMessage(f"Freed {mb(freed)}", 5000)
 
     # ================================================================ media manager callbacks
     def _on_probed(self, path: str, info: MediaInfo):
@@ -1247,8 +2876,14 @@ class MainWindow(QMainWindow):
             return
         if self.mode == "source" and self.source_path:
             self.source_resume = (self.source_path, self.viewer.time_pos)
+        self._save_position()
+        self._loaded = ""
+        self.upnext.cancel()
+        self._end_smart_subs()
+        self.skipper.set([])
         self._reset_shuttle()
         self.mode = "timeline"
+        self._apply_enh()
         if t is not None:
             self.tlv.playhead = t
         self._reload_timeline(pause=True)
@@ -1259,6 +2894,7 @@ class MainWindow(QMainWindow):
     def _enter_source_mode(self):
         self.mode = "source"
         self.cur_seg = -1
+        self._apply_enh()
         if self.source_resume and os.path.exists(self.source_resume[0]):
             path, pos = self.source_resume
             self.source_path = path
@@ -1316,6 +2952,7 @@ class MainWindow(QMainWindow):
         except Exception as e:
             QMessageBox.warning(self, "Open project", f"Could not open project:\n{e}")
             return
+        self.show_player(resume=False)
         self.qs.setValue("project_dir", os.path.dirname(path))
         self.import_media([m for m in media if os.path.exists(m)])
         self.import_media([c.path for c in clips if os.path.exists(c.path)])
@@ -1394,7 +3031,9 @@ class MainWindow(QMainWindow):
         was_paused = self.viewer.paused
         self.viewer.set_paused(True)
         dlg = ExportDialog(clips, self.media, default_out, self.qs, title, self)
+        power.keep_awake("export", system=True)
         dlg.exec()
+        power.keep_awake("export")
         if not was_paused:
             self.viewer.set_paused(False)
 
@@ -1512,18 +3151,51 @@ class MainWindow(QMainWindow):
                           "any-percentage speed control, pixel-level inspection and a mini editor.</p>"
                           f"<p>Playback: {mpv_ver} (libmpv) · FFmpeg {ff_ver}<br>"
                           "UI: Qt for Python (PySide6)</p>"
-                          "<p>libmpv and FFmpeg are licensed under the GPL / LGPL.</p>")
+                          "<p>libmpv and FFmpeg are licensed under the GPL / LGPL. Captions: whisper.cpp with "
+                          "OpenAI's Whisper models and Silero VAD (MIT).</p>")
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self.pages.currentIndex() == 0:
+            self.browser.take_keyboard()
 
     def closeEvent(self, e):
+        run = self.captions.running
+        if run is not None and not run.auto and not self._updating and QMessageBox.question(
+                self, paths.APP_NAME, f"Captions for “{Path(run.path).name}” are still being made "
+                f"({self._caption_progress:.0%}). Close anyway?") != QMessageBox.Yes:
+            e.ignore()
+            return
         if not self._updating and not self._maybe_save():
             e.ignore()
             return
+        self._closing = True
+        self._step_timer.stop()
+        self._place_timer.stop()
+        self.media_keys.blockSignals(True)  # nothing more from outside
+        if self.movie.active:
+            self.leave_movie()
         if self.isFullScreen():
             self.leave_fullscreen()
         self.qs.setValue("geometry", self.saveGeometry())
         self.qs.setValue("split_main", self.main_split.saveState())
         self.qs.setValue("split_top", self.top_split.saveState())
         self.qs.setValue("editor", self.act_editor.isChecked())
+        self._save_position()
+        self.positions.save()
+        self.upnext.cancel()
+        self.movie.shutdown()
+        self.qpanel.shutdown()
+        self.dimmer.close()
+        self.speaker.shutdown()
+        self._queue_timer.stop()
+        self._save_queue()
+        self.captions.shutdown()
+        power.keep_awake("playback")
+        self.browser.shutdown()
         self.media.shutdown()
+        self._media_timer.stop()
+        self._media_tick.stop()
+        self.media_keys.stop()
         self.viewer.shutdown()
         super().closeEvent(e)

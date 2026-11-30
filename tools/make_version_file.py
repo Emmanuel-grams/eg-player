@@ -29,9 +29,11 @@ out = os.path.join(ROOT, "build", "version_info.txt")
 os.makedirs(os.path.dirname(out), exist_ok=True)
 open(out, "w", encoding="utf-8").write(text)
 
-# the same for the thumbnail DLL (compiled in by build.ps1)
+# the same for the DLLs (compiled in by build.ps1)
 c = ",".join(str(n) for n in nums)
-rc = f"""1 VERSIONINFO
+for rc_name, description, dll in (("egthumbs", "EG Player thumbnail provider", f"EGThumbs-{ver}.dll"),
+                                  ("egmedia", "EG Player media controls", "egmedia.dll")):
+    rc = f"""1 VERSIONINFO
 FILEVERSION {c}
 PRODUCTVERSION {c}
 FILEOS 0x40004L
@@ -42,9 +44,9 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "EG Player"
-      VALUE "FileDescription", "EG Player thumbnail provider"
+      VALUE "FileDescription", "{description}"
       VALUE "FileVersion", "{ver}"
-      VALUE "OriginalFilename", "EGThumbs-{ver}.dll"
+      VALUE "OriginalFilename", "{dll}"
       VALUE "ProductName", "EG Player"
       VALUE "ProductVersion", "{ver}"
     END
@@ -55,6 +57,6 @@ BEGIN
   END
 END
 """
-open(os.path.join(ROOT, "build", "egthumbs.rc"), "w", encoding="utf-8").write(rc)
+    open(os.path.join(ROOT, "build", f"{rc_name}.rc"), "w", encoding="utf-8").write(rc)
 print(ver)
 sys.exit(0)

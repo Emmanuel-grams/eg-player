@@ -82,6 +82,13 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\EGPlayer\cache"
+; the media browser's list of videos
+Type: files; Name: "{localappdata}\EGPlayer\library.json"
+; where videos were stopped, and the downloaded speech models (captions that were made stay)
+Type: files; Name: "{localappdata}\EGPlayer\positions.json"
+Type: files; Name: "{localappdata}\EGPlayer\queue.json"
+Type: files; Name: "{localappdata}\EGPlayer\segments.json"
+Type: filesandordirs; Name: "{localappdata}\EGPlayer\models"
 Type: filesandordirs; Name: "{app}\shell"
 
 [Code]

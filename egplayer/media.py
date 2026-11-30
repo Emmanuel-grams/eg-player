@@ -12,16 +12,19 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
+from PySide6.QtGui import QImage
 
 from . import paths
 
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+BELOW_NORMAL = 0x00004000 if os.name == "nt" else 0
+LOCAL_ONLY = ["-protocol_whitelist", "file"]  # a file found by scanning must not make FFmpeg open network addresses
 WAVE_RATE = 100  # peak buckets per second of audio
 
 
-def _run(args: list[str], timeout: float | None = None, binary: bool = False):
+def _run(args: list[str], timeout: float | None = None, binary: bool = False, low: bool = False):
     return subprocess.run(args, capture_output=True, timeout=timeout,
-                          creationflags=CREATE_NO_WINDOW, text=not binary,
+                          creationflags=CREATE_NO_WINDOW | (BELOW_NORMAL if low else 0), text=not binary,
                           encoding=None if binary else "utf-8", errors=None if binary else "replace")
 
 
@@ -32,10 +35,12 @@ def _fraction(s: str | None) -> float:
         if "/" in s:
             a, b = s.split("/", 1)
             b = float(b)
-            return float(a) / b if b else 0.0
-        return float(s)
-    except ValueError:
+            x = float(a) / b if b else 0.0
+        else:
+            x = float(s)
+    except (ValueError, OverflowError):
         return 0.0
+    return x if abs(x) < 1e9 else 0.0  # what damaged files claim ("not a number" too)
 
 
 @dataclass
@@ -74,20 +79,21 @@ class MediaInfo:
         return d
 
 
-def probe(path: str) -> MediaInfo:
+def probe(path: str, background: bool = False) -> MediaInfo:
+    """background: for the media browser - low priority, and only the file itself is read."""
     info = MediaInfo(path=path, name=Path(path).name)
     try:
         info.size_bytes = os.path.getsize(path)
     except OSError:
         pass
     try:
-        r = _run([paths.ffprobe_exe(), "-v", "error", "-print_format", "json",
-                  "-show_format", "-show_streams", path], timeout=60)
+        r = _run([paths.ffprobe_exe(), "-v", "error", *(LOCAL_ONLY if background else []), "-print_format", "json",
+                  "-show_format", "-show_streams", path], timeout=20 if background else 60, low=background)
     except (OSError, subprocess.TimeoutExpired) as e:
         info.error = f"ffprobe failed: {e}"
         return info
     if r.returncode != 0:
-        info.error = (r.stderr or "").strip().splitlines()[-1] if r.stderr else "Unsupported file"
+        info.error = ((r.stderr or "").strip().splitlines() or ["Unsupported file"])[-1]
         return info
     try:
         data = json.loads(r.stdout or "{}")
@@ -157,23 +163,66 @@ def _cache_key(path: str, extra: str = "") -> str:
     return hashlib.sha1(sig.encode("utf-8", "replace")).hexdigest()[:20]
 
 
-def make_thumbnail(info: MediaInfo, width: int = 192) -> str:
+def thumbnail_file(path: str, width: int) -> Path:
+    return paths.cache_dir() / f"{_cache_key(path, f'thumb{width}')}.jpg"
+
+
+def make_thumbnail(info: MediaInfo, width: int = 192, background: bool = False) -> str:
     if not info.has_video:
         return ""
-    out = paths.cache_dir() / f"{_cache_key(info.path, f'thumb{width}')}.jpg"
+    out = thumbnail_file(info.path, width)
     if out.exists() and out.stat().st_size > 0:
         return str(out)
     t = min(max(info.duration * 0.1, 0.0), 10.0) if info.duration else 0.0
-    for ss in (t, 0.0):
+    # the media browser moves on from a black frame (a fade-in, a title card…) to a later one
+    times = (t, info.duration * 0.3, info.duration * 0.6, 0.0) if background and info.duration > 2 else (t, 0.0)
+    for n, ss in enumerate(times):
         try:
-            _run([paths.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{ss:.3f}",
-                  "-i", info.path, "-frames:v", "1", "-vf", f"scale={width}:-2:flags=bicubic",
-                  "-q:v", "3", str(out)], timeout=60)
+            _run([paths.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y",
+                  *([*LOCAL_ONLY, "-noaccurate_seek"] if background else []), "-ss", f"{ss:.3f}",
+                  "-i", info.path, "-map", "0:V:0", "-frames:v", "1",
+                  "-vf", _card_scale(width) if background else f"scale={width}:-2:flags=bicubic",
+                  "-q:v", "3", str(out)], timeout=20 if background else 60, low=background)
         except (OSError, subprocess.TimeoutExpired):
             continue
-        if out.exists() and out.stat().st_size > 0:
+        if out.exists() and out.stat().st_size > 0 and (not background or n == len(times) - 1 or not _is_black(out)):
             return str(out)
     return ""
+
+
+def preview_times(duration: float) -> list[float]:
+    """Moments spread evenly over a video, for the media browser's hover preview."""
+    n = 4 if duration < 10 else 6 if duration < 60 else 9 if duration < 600 else 12
+    return [(i + 0.5) * duration / n for i in range(n)] if duration > 1 else []
+
+
+def preview_file(path: str, duration: float) -> Path:
+    return paths.cache_dir() / f"{_cache_key(path, f'preview{duration:.0f}')}.jpg"
+
+
+def preview_frame(path: str, t: float, duration: float, width: int = 320) -> QImage:
+    """One frame as a picture. In longer videos it's the nearest keyframe, which takes a fraction of the time."""
+    try:
+        r = _run([paths.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-nostdin", *LOCAL_ONLY, "-threads", "2",
+                  *(["-noaccurate_seek"] if duration > 120 else []), "-ss", f"{t:.3f}", "-i", path, "-map", "0:V:0",
+                  "-frames:v", "1", "-vf", _card_scale(width), "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "4", "pipe:1"],
+                 timeout=15, binary=True, low=True)
+    except (OSError, subprocess.TimeoutExpired):
+        return QImage()
+    return QImage.fromData(r.stdout) if r.stdout else QImage()
+
+
+def _card_scale(width: int) -> str:
+    """Scales to fit a 16:9 card of this width, with square pixels."""
+    return (f"scale=w='trunc(min({width},{width}*iw*sar/(ih*16/9))/2)*2':h='trunc(ow*ih/(iw*sar)/2)*2':flags=bicubic,"
+            f"setsar=1")
+
+
+def _is_black(picture: Path | QImage) -> bool:
+    img = picture if isinstance(picture, QImage) else QImage(str(picture))
+    img = img.scaled(24, 14).convertToFormat(QImage.Format_Grayscale8)
+    values = [img.pixelColor(x, y).red() for y in range(0, img.height(), 2) for x in range(0, img.width(), 2)]
+    return bool(values) and max(values) < 40
 
 
 def make_waveform(info: MediaInfo) -> bytes:

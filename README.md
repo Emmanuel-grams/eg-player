@@ -14,7 +14,25 @@ percentage, pixel-level detail viewing and a small DaVinci Resolve-style editor.
   and many more. Codecs include H.264, HEVC/H.265 (incl. 10-bit/HDR), AV1, VP9, ProRes, DNxHD, MPEG-2/4,
   FFV1 and others. Playback uses libmpv/FFmpeg with GPU decoding (NVDEC/D3D11/DXVA2) and falls back
   to the CPU when needed.
-- **Picture quality:** frames are decoded bit-exact. There is no debanding, denoising or sharpening.
+- **Media browser:** starting EG Player on its own opens a searchable grid of all your videos with thumbnails,
+  length and resolution. Scan the whole PC, or pick folders. Sort, search, browse by folder, resize the
+  thumbnails, and see what you played recently. Opening a video file goes straight to the player. Point at a
+  thumbnail and it runs through frames from the whole video; move along it to look around.
+- **Movie mode** (`T`): full screen with nothing but the film. Controls fade in over the picture when the mouse moves
+  and leave again by themselves.
+- **Video queue:** line up videos in the media browser or the player; they play back to back.
+- **Enhancements** (`E`): night mode, clearer voices, picture looks, smooth gradients, ambient glow, skipping intros and
+  credits, a sleep timer, a mini player and more. All of it off until you choose it.
+- **Accessibility** (`Ctrl+U`): larger text and buttons, high contrast, caption styles, colour vision filters, mono
+  sound, audio description, subtitles read aloud, full keyboard and screen reader use.
+- **Continue watching:** videos start where you stopped them. The media browser shows how far you got, what you
+  finished, and a *Continue watching* list. At the end of a video the next one in the list is offered.
+- **Subtitles and audio tracks:** pick tracks by name, load or drop subtitle files, shift their timing, change their
+  size.
+- **Automatic captions:** EG Player can listen to a video and write its captions, on your PC with nothing uploaded.
+  They appear while they're being made. Best in English and other widely spoken languages.
+- **Picture quality:** frames are decoded bit-exact. There is no debanding, denoising or sharpening unless you switch
+  it on for movie mode, and never in the editor or in exports.
   Upscaling uses EWA Lanczos with gamma-correct downscaling. At **1:1** each video pixel is one screen pixel.
 - **Frame-by-frame scrubbing:**
   - `←`/`→` step one frame (hold to repeat). Backward stepping is exact too.
@@ -130,7 +148,7 @@ signed in (`gh auth login --web`) with push access to the repository. Add `-Loca
 ```powershell
 git clone https://github.com/Emmanuel-grams/eg-player.git
 cd eg-player
-powershell -ExecutionPolicy Bypass -File setup.ps1 -InstallerTools  # venv, libmpv, FFmpeg, Inno Setup, gh, git
+powershell -ExecutionPolicy Bypass -File setup.ps1 -InstallerTools  # venv, libmpv, FFmpeg, whisper.cpp, Inno Setup, gh, git
 .venv\Scripts\pythonw.exe run.pyw [video file]
 powershell -ExecutionPolicy Bypass -File build.ps1                  # just dist\EGPlayer\EGPlayer.exe
 ```
@@ -139,12 +157,126 @@ A portable or source copy, with no installer, can add itself to *Open with* thro
 **Tools → Add "Open with EG Player" to Explorer**. The menu hides that item in installed copies,
 because the installer already handles it.
 
+## The media browser
+
+It opens whenever EG Player starts without a video; the **Media browser** and **Player** tabs (`Ctrl+1`,
+`Ctrl+2`) switch between the two, and the video pauses while you browse.
+
+- **Scan this PC** looks on every internal and USB drive. It skips Windows, hidden folders, and videos that
+  belong to a program or game. *Locations…* can include those.
+- **Add folder…** (or drop a folder on the window) looks in that folder and everything inside it.
+- Scanning is a separate low-priority process, so it doesn't slow playback. New and deleted videos are picked
+  up at each start, or with `F5`. Videos on an unplugged drive come back with it.
+- Online-only OneDrive files are listed but never downloaded just to make a thumbnail.
+
+- Pointing at a thumbnail for a moment previews the video: 4 to 12 frames spread over its length, one mark for each
+  along the bottom. Moving the pointer along the picture picks the frame. Previews are kept, so the next one is instant.
+- A line along the bottom of a thumbnail shows how far you watched, a tick that you finished. Right-click to play
+  from the beginning or to mark a video as watched.
+
+The list and your positions are stored in `%LOCALAPPDATA%\EGPlayer` (`library.json`, `positions.json`) on this PC
+only, and removed on uninstall. *Playback → Continue videos where they were stopped* turns that off, and
+*Forget where videos were stopped* clears it.
+
+## Movie mode and the queue
+
+Press `T`, or switch **Movie mode** on in the media browser so every video you open starts in it.
+
+- **Controls** fade in when the mouse moves: play, 10 seconds back and forward, next, volume, speed, queue, sound and
+  subtitles, full screen. Pointing at the seek bar shows a picture of that moment. The back arrow returns to your
+  videos, `Esc` to the normal player.
+- **Click** the film to pause, double-click or `F` for a window. `←`/`→` skip 10 seconds, the wheel changes the volume.
+- It opens from black with the film's title, and goes through black from one queued video to the next.
+- Paused for a moment, the picture dims and shows the title, what's left, and when it will end.
+
+Full screen is **borderless**: an ordinary window without a frame, so the monitor's signal is never interrupted.
+*View → Full screen type → Exclusive* lets the graphics driver take the screen over instead, which makes some monitors
+go black for a couple of seconds.
+
+**The queue:** point at a thumbnail and press **+**, or right-click one or several videos (`Ctrl`/`Shift` selects more)
+for *Play next*, *Add to the queue* or *Play these in a row*. `Q` slides the queue in over the video: click to jump,
+drag to reorder, drop files to add, shuffle, repeat all or one, clear. Queued videos follow each other straight away.
+Without a queue, a card offers the next video of the list you were in. The queue is kept between sessions.
+
+## Enhancements
+
+Press `E`, or the slider button in movie mode. Sound and picture changes work in movie mode only, unless *Use these in the
+normal player too* is on. The editor and exports are never touched. Nothing is on at first except the skip buttons,
+subtitles when you need them, "Are you still watching?", keeping the queue, media controls and deinterlacing of
+interlaced videos.
+
+- **Sound:** night mode evens out loud and quiet, clearer voices lift speech over music and effects (the centre channel
+  of a surround track, or what both sides of a stereo track share), softer stereo for headphones, choice of output,
+  surround sound passed untouched to a receiver.
+- **Picture:** looks (Original, Cinema, Bright room, Night, Old video) or your own brightness, contrast, colour, shadows and
+  warmth; smooth gradients; sharpening; film grain; three ways to show HDR films on an ordinary screen; filling the
+  screen or cutting off black bars that are part of the video; ambient glow, which puts the film's colours into the black
+  bars.
+- **Smoother motion** is experimental: *Match* fits the film to the screen's refresh rate, *Smooth* also blends frames. It
+  switches itself off when the screen can't keep up. No frames are made up.
+- **Skip intro / skip credits** (`S`): a button or automatic. Found by the video's chapters, or, for episodes of a series in
+  one folder, by comparing their sound on this PC. Credits lead to the next video.
+- **Comfort:** sleep timer (15 to 60 minutes or the end of the video), dimming of the other monitors, "Are you still
+  watching?" after 3 videos and 90 minutes, subtitles for a moment after skipping back and while muted.
+- **Mini player** (`W`): a small window that stays above the others. Drag to move, drag a corner to resize.
+- **Chapters** get a button and marks on the seek bar. `0` to `9` jump to 0 to 90 %.
+- **Media keys**, headset buttons and Windows' own media controls (volume menu, lock screen): play, pause, stop (pauses and
+  keeps your place), next and previous video, skip and seek, with the video's title and picture. Can be switched off.
+
+## Accessibility
+
+*Tools → Accessibility…* or `Ctrl+U`. Everything there works in the whole player, at once, and stays.
+
+- **Seeing:** text and buttons from 100 to 200 % (or as set in Windows), high contrast, less motion, filters for green-, red-
+  and blue-weak colour vision and greyscale, dimming of flashing lights.
+- **Captions:** font, size, colour, strength, bold, outline, shadow or box with its own colour and strength, height, four
+  ready-made styles, or the style set in Windows, all with a preview. They can also apply to subtitles that bring their
+  own style.
+- **Hearing:** always show captions, prefer captions for deaf and hard of hearing viewers (SDH), softer loud sounds, mono,
+  left / right balance.
+- **Spoken help:** prefer the described sound track, read subtitles aloud with the voice of Windows (nothing is sent
+  anywhere). Screen readers such as Narrator, NVDA and JAWS get the names and states of the controls and the player's messages.
+- **Keyboard and time:** every control can be reached with `Tab` and shows where the keyboard is; `F6` jumps between the
+  parts of the window. Single-letter shortcuts can be switched off. Skip length, how long controls stay, and how long
+  "Up next" and messages wait can be chosen, up to *Wait for me*.
+
+Less motion, high contrast and size follow Windows unless you choose otherwise. Dimming of flashing lights reacts after
+the first flashes and can miss some, so it doesn't make a video safe for people with photosensitive epilepsy.
+
+## Automatic captions
+
+*Subtitles → Create captions…* (or the **CC** button) makes captions from a video's sound, using
+[whisper.cpp](https://github.com/ggml-org/whisper.cpp) and OpenAI's Whisper speech models on your own processor.
+
+- The first time, it downloads a speech model: **Fast** (60 MB), **Balanced** (190 MB) or **Best** (574 MB). After
+  that it works offline. *Tools → Remove speech models…* frees the space.
+- It starts at the point you're watching and runs at low priority. Captions show up as they're ready. Measured on an
+  i9-12900K: 1 hour of video takes about 2.5 minutes (Fast), 7.5 (Balanced) or 23 (Best); slower PCs take longer.
+- Music, noise and silence are skipped. The engine is a separate program that Windows ends together with EG Player.
+- The language is detected, or choose it. Fast and Balanced can translate to English.
+- Finished captions come back each time you open the video. *Save the captions as…* writes an `.srt`, and an option
+  saves one next to the video (`name.auto.en.srt`) for other players.
+- *Create captions by itself for videos without subtitles* does it whenever you open such a video. It's off at first.
+
+Speech recognition makes mistakes, mostly with names, accents, music and people talking over each other. On short
+clips of real people from Google's FLEURS set, this share of the words (characters for Japanese and Chinese) came out
+wrong:
+
+| | English | Spanish | German | Portuguese | French | Russian | Japanese | Chinese | Arabic | Korean | Hindi |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Balanced | 11 % | 3 % | 6 % | 8 % | 12 % | 19 % | 8 % | 19 % | 25 % | 30 % | 64 % |
+| Fast | 14 % | 9 % | 13 % | 14 % | 23 % | 28 % | 16 % | 26 % | 52 % | 35 % | unusable |
+
+Those are 8 clips per language, many full of names, so take them as a rough guide. About 100 languages can be chosen.
+
 ## Keyboard & mouse
 
 Press `F1` in the app for the full list.
 
 | Keys | Action |
 |---|---|
+| `Ctrl+1` / `Ctrl+2` | Media browser / player |
+| `Ctrl+F`, `F5`, `Ctrl+wheel` | In the media browser: search, rescan, thumbnail size |
 | `Space` / `K` | Play / pause |
 | `←` `→` | Previous / next frame |
 | `Shift+←/→`, `Ctrl+←/→` | ±1 s, ±5 s |
@@ -154,7 +286,14 @@ Press `F1` in the app for the full list.
 | `0` `1` `2` `4` `8` | Fit, 100 %, 200 %, 400 %, 800 % |
 | `P` | Pixel Peep |
 | `I` `O`, `Ctrl+L` | Mark In/Out, loop In→Out |
-| `PgUp` / `PgDn` | Previous / next video in the folder |
+| `PgUp` / `PgDn` | Previous / next video in the list or folder |
+| `T`, `Q`, `E`, `W` | Movie mode, queue, enhancements, mini player |
+| `0` to `9`, `J` / `L`, `S` | In movie mode: jump to 0 to 90 %, skip back / forward, skip intro or credits |
+| `,` / `.` | One frame back / forward |
+| `Ctrl+U` | Accessibility |
+| `Tab`, `F6` | Next control, next part of the window |
+| `C`, `G` / `H` | Subtitles on/off, 0.1 s earlier / later (`Shift`: sound) |
+| `Ctrl+Shift+U` / `A` | Next subtitle / audio track |
 | `F` / double-click | Fullscreen |
 | `Ctrl+E`, `Tab` | Editor, Source/Timeline viewer |
 | `F12` / `F9` | Append / insert In→Out |
@@ -179,6 +318,28 @@ Press `F1` in the app for the full list.
 egplayer/
   app.py           bootstrap
   appicon.py       window icon, follows Windows' light / dark mode
+  browser.py       media browser: grid of videos, folder tree, search
+  library.py       the video library: locations, scan results, details and thumbnails on demand
+  scanner.py       finds video files, as a separate low-priority process
+  positions.py     where each video was stopped
+  captions.py      automatic captions: speech models, the whisper.cpp job, caption files
+  captions_dialog.py "Create captions" dialog
+  fullscreen.py    borderless full screen
+  movie.py         movie mode: the controls drawn over the film, title screens, seek pictures
+  enhance.py       enhancements: settings, sound filters, shaders, looks, black bars
+  enhance_panel.py the enhancements panel
+  glow.py          ambient glow (OpenGL)
+  segments.py      intros and credits, by chapters or audio fingerprints
+  comfort.py       dimmed monitors, sleep timer, skip buttons, "still watching?", the kept queue
+  mediakeys.py     Windows' media controls and media keys
+  access.py        accessibility: settings, colour vision, captions, tracks, speech, keyboard and screen readers
+  access_dialog.py the Accessibility window
+  flash.py         dims flashing lights (OpenGL)
+  form.py          the pieces settings pages are made of
+  slidepanel.py    panels that slide in over the video
+  playqueue.py     the video queue and its panel
+  upnext.py        the "Up next" card at the end of a video
+  power.py         keeps the screen on while a video plays
   mpvwidget.py     libmpv OpenGL viewer, zoom/pan, pixel inspector, HUD
   transport.py     seek bar + transport controls
   timeline.py      timeline view (trim / move / razor / waveforms)
@@ -195,11 +356,13 @@ egplayer/
   mainwindow.py    glue, menus, shortcuts, status-bar update button
 shell/
   egthumbs.c       Explorer thumbnail provider DLL (built with Zig by build.ps1)
+  egmedia.c        Windows' media controls DLL (built with Zig by setup.ps1 and build.ps1)
 installer/
   EGPlayer.iss     Inno Setup script (per-user install, shortcuts, uninstaller)
   assoc.iss        generated "Open with" / Default-apps registry entries
 tools/
   draw_icon.py     the icon's artwork; run it after changing the design (needs Edge or Chrome)
+  whisper-licenses.txt  licence notices of the speech engine, shipped with it
 release.ps1        version → exe → installer → latest.json → GitHub Release
 ```
 
@@ -218,4 +381,5 @@ EG Player is free software under the [GNU General Public License v3.0](LICENSE).
 
 It bundles GPL builds of libmpv ([shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake))
 and FFmpeg ([BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds)), and uses Qt for Python
-(LGPL).
+(LGPL). Automatic captions use whisper.cpp, Silero VAD and OpenAI's Whisper models, all MIT
+([notices](tools/whisper-licenses.txt)).
