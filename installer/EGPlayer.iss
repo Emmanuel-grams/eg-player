@@ -43,6 +43,9 @@ MinVersion=10.0
 ChangesAssociations=yes
 CloseApplications=force
 CloseApplicationsFilter=*.exe,*.dll,*.pyd
+; Explorer may have the thumbnail DLL loaded; it must never be closed for that. Each version's DLL has its
+; own file name instead, so a loaded one is simply left behind and deleted by a later update.
+CloseApplicationsFilterExcludes=EGThumbs*.dll
 RestartApplications=no
 SetupLogging=yes
 
@@ -51,14 +54,19 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "openwith"; Description: "Add EG Player to the ""Open with"" menu for video and audio files"; GroupDescription: "Windows integration:"
+; opt-in. Windows protects existing defaults, so the app guides the user through confirming those.
+Name: "makedefault"; Description: "Make EG Player the default video player (Windows asks you to confirm)"; GroupDescription: "Windows integration:"; Flags: unchecked
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [InstallDelete]
 ; drop the previous version's Python runtime so stale modules never mix with the new ones
 Type: filesandordirs; Name: "{app}\_internal"
+; earlier thumbnail DLLs (one still loaded by Explorer stays until a later update)
+Type: files; Name: "{app}\shell\EGThumbs-*.dll"
 
 [Files]
-Source: "{#SrcDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SrcDir}\*"; DestDir: "{app}"; Excludes: "\shell\*"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SrcDir}\shell\EGThumbs-{#AppVersion}.dll"; DestDir: "{app}\shell"; Flags: onlyifdoesntexist
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; Comment: "Play and edit videos"
@@ -68,8 +76,16 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 #include "assoc.iss"
 
 [Run]
-; also runs after silent updates, so the app comes back by itself
-Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall
+Filename: "{app}\{#AppExe}"; Parameters: "--make-default"; Description: "Open {#AppName} and make it the default video player"; Flags: nowait postinstall skipifsilent; Tasks: makedefault
+; also runs after silent updates, so the app comes back by itself (without repeating the step above)
+Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall; Check: LaunchNormally
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\EGPlayer\cache"
+Type: filesandordirs; Name: "{app}\shell"
+
+[Code]
+function LaunchNormally: Boolean;
+begin
+  Result := WizardSilent or not WizardIsTaskSelected('makedefault');
+end;

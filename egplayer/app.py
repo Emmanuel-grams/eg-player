@@ -11,7 +11,7 @@ from . import paths
 
 paths.setup_dll_search_path()
 
-from PySide6.QtCore import QCoreApplication, Qt  # noqa: E402
+from PySide6.QtCore import QCoreApplication, Qt, QTimer  # noqa: E402
 from PySide6.QtGui import QSurfaceFormat  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
@@ -63,4 +63,6 @@ def main() -> int:
     files = [os.path.abspath(a) for a in sys.argv[1:] if not a.startswith("-")]
     w = MainWindow(files)
     w.show()
+    if "--make-default" in sys.argv[1:]:  # the installer's "Make EG Player the default" checkbox
+        QTimer.singleShot(800, lambda: w.show_default_dialog(auto=True))
     return app.exec()

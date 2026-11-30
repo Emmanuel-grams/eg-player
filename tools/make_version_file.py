@@ -28,5 +28,33 @@ text = f"""VSVersionInfo(
 out = os.path.join(ROOT, "build", "version_info.txt")
 os.makedirs(os.path.dirname(out), exist_ok=True)
 open(out, "w", encoding="utf-8").write(text)
+
+# the same for the thumbnail DLL (compiled in by build.ps1)
+c = ",".join(str(n) for n in nums)
+rc = f"""1 VERSIONINFO
+FILEVERSION {c}
+PRODUCTVERSION {c}
+FILEOS 0x40004L
+FILETYPE 0x2L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "EG Player"
+      VALUE "FileDescription", "EG Player thumbnail provider"
+      VALUE "FileVersion", "{ver}"
+      VALUE "OriginalFilename", "EGThumbs-{ver}.dll"
+      VALUE "ProductName", "EG Player"
+      VALUE "ProductVersion", "{ver}"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
+"""
+open(os.path.join(ROOT, "build", "egthumbs.rc"), "w", encoding="utf-8").write(rc)
 print(ver)
 sys.exit(0)

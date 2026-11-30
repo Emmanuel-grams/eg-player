@@ -17,6 +17,7 @@ import time
 
 from . import fileassoc, paths, theme, updater
 from .export_dialog import ExportDialog
+from .default_dialog import DefaultPlayerDialog
 from .update_dialog import UpdateDialog, update_source
 from .media import MediaInfo, MediaManager
 from .mpvwidget import MpvWidget
@@ -150,6 +151,7 @@ class MainWindow(QMainWindow):
         self.statusBar().setSizeGripEnabled(False)
         self._update_info = None
         self._update_dialog = None
+        self._default_dialog = None
         self._updating = False
         self._auto_checker = updater.CheckWorker(self)
         self._auto_checker.finished.connect(self._on_auto_check)
@@ -322,6 +324,9 @@ class MainWindow(QMainWindow):
         if updater.installed_dir() is None:  # the installer already registers "Open with"
             self._act("Add \"Open with EG Player\" to Explorer", self.register_assoc, menu=m)
             self._act("Remove Explorer integration", self.unregister_assoc, menu=m)
+            m.addSeparator()
+        else:
+            self._act("Make EG Player the &default player…", self.show_default_dialog, menu=m)
             m.addSeparator()
         self._act("Open snapshot folder", lambda: os.startfile(self._snapshot_dir()), menu=m)
         self._act("Clear thumbnail / waveform cache", self._clear_cache, menu=m)
@@ -1461,6 +1466,17 @@ class MainWindow(QMainWindow):
                                 f"EG Player now appears under “Open with” for {n} media file types.\n\n"
                                 "To make it the default player: right-click a video → Open with → "
                                 "Choose another app → EG Player → Always.")
+
+    def show_default_dialog(self, *_, auto: bool = False):
+        """Guide for making EG Player the default video player (Tools menu, or the installer checkbox)."""
+        if self._default_dialog is not None:
+            self._default_dialog.raise_()
+            return
+        dlg = DefaultPlayerDialog(self, auto=auto)
+        self._default_dialog = dlg
+        dlg.finished.connect(lambda _=0: setattr(self, "_default_dialog", None))
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+        dlg.show()
 
     def unregister_assoc(self):
         fileassoc.unregister()

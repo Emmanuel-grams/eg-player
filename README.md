@@ -66,8 +66,14 @@ time: click **More info → Run anyway**. The installer:
 - adds Start-menu and, optionally, desktop shortcuts, plus an *Apps & features* entry with a proper
   uninstaller;
 - adds **EG Player to "Open with"** for 92 video and audio file types and registers it under
-  *Settings → Apps → Default apps*. It never takes over your existing defaults. To make it the
-  default player, right-click a video → *Open with* → *Choose another app* → EG Player → *Always*.
+  *Settings → Apps → Default apps*;
+- has an optional checkbox, **Make EG Player the default video player**. Windows only lets *you* change a
+  default app, so after installing, EG Player opens its page in Windows Settings with a small guide beside it
+  that ticks off each type as you set it. *Tools → Make EG Player the default player…* opens the same guide
+  later. Types that no other app handles open with EG Player already;
+- adds **Explorer thumbnails** for every file type whose default app is EG Player: a frame from the
+  video, or the cover picture for audio. FFmpeg makes them, so formats Windows can't preview itself
+  (FLV, MXF, HEVC, AV1…) get one too. File types that open with another app are left alone.
 
 Uninstall from *Settings → Apps*. That removes the files and every "Open with" entry and keeps
 your preferences.
@@ -163,6 +169,9 @@ Press `F1` in the app for the full list.
   seeking (`hr-seek`), a large back-buffer for fast backward stepping, and no image post-processing.
 - Timeline preview is an mpv **EDL** of the clips. Per-clip speed, volume and colour are applied live
   as the playhead crosses clip boundaries.
+- **Explorer thumbnails** come from a small C DLL (`IThumbnailProvider`) that runs the bundled FFmpeg in a
+  separate process with time and memory limits and no network access, so a damaged file can't affect
+  Explorer.
 - **FFmpeg** (GPL build: x264, x265, SVT-AV1, ProRes, FFV1) handles probing, thumbnails, waveforms
   and rendering. Each clip is its own seeked input, so long sources render quickly.
 
@@ -180,8 +189,12 @@ egplayer/
   media.py         ffprobe, thumbnails, waveform peaks
   updater.py       update sources (folder / GitHub / URL), download + SHA-256, silent install
   update_dialog.py "Check for updates" dialog
+  defaultapp.py    which types open with EG Player, link to Windows' Default apps page
+  default_dialog.py "Default video player" guide
   version.py       app version + default update source (written by release.ps1)
   mainwindow.py    glue, menus, shortcuts, status-bar update button
+shell/
+  egthumbs.c       Explorer thumbnail provider DLL (built with Zig by build.ps1)
 installer/
   EGPlayer.iss     Inno Setup script (per-user install, shortcuts, uninstaller)
   assoc.iss        generated "Open with" / Default-apps registry entries

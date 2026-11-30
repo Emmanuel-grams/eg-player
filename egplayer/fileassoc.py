@@ -10,6 +10,9 @@ from pathlib import Path
 from . import paths
 
 PROG_ID = "EGPlayer.Media"
+# Explorer thumbnail provider (shell/egthumbs.c)
+THUMB_CLSID = "{5D0F7C1E-3A94-4E0B-9C62-1B7AE84D20F3}"
+THUMB_IID = "{E357FCCD-A995-4576-B01F-234630154E96}"
 
 
 def launch_command() -> str:
@@ -26,6 +29,14 @@ def icon_path() -> str:
         return f'"{sys.executable}",0'
     ico = paths.source_root() / "assets" / "egplayer.ico"
     return str(ico) if ico.exists() else ""
+
+
+def thumbs_dll() -> Path | None:
+    """The thumbnail DLL that ships next to a built EGPlayer.exe (none when running from source)."""
+    if not getattr(sys, "frozen", False):
+        return None
+    dll = Path(sys.executable).resolve().parent / "shell" / f"EGThumbs-{paths.APP_VERSION}.dll"
+    return dll if dll.exists() else None
 
 
 def _set(root, sub, name, value):
@@ -46,6 +57,16 @@ def register() -> int:
     app_key = rf"{base}\Applications\EGPlayer.exe"
     _set(winreg.HKEY_CURRENT_USER, app_key, "FriendlyAppName", "EG Player")
     _set(winreg.HKEY_CURRENT_USER, rf"{app_key}\shell\open\command", "", cmd)
+    dll = thumbs_dll()
+    if dll:
+        clsid = rf"{base}\CLSID\{THUMB_CLSID}"
+        _set(winreg.HKEY_CURRENT_USER, clsid, "", "EG Player thumbnail provider")
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, clsid, 0, winreg.KEY_WRITE) as k:
+            winreg.SetValueEx(k, "DisableProcessIsolation", 0, winreg.REG_DWORD, 1)
+        _set(winreg.HKEY_CURRENT_USER, rf"{clsid}\InprocServer32", "", str(dll))
+        _set(winreg.HKEY_CURRENT_USER, rf"{clsid}\InprocServer32", "ThreadingModel", "Apartment")
+        for key in (rf"{base}\{PROG_ID}", app_key):
+            _set(winreg.HKEY_CURRENT_USER, rf"{key}\ShellEx\{THUMB_IID}", "", THUMB_CLSID)
     n = 0
     for ext in sorted(paths.VIDEO_EXTS | paths.AUDIO_EXTS):
         _set(winreg.HKEY_CURRENT_USER, rf"{base}\.{ext}\OpenWithProgids", PROG_ID, "")
@@ -75,6 +96,7 @@ def unregister() -> None:
             pass
 
     _delete_tree(winreg.HKEY_CURRENT_USER, rf"{base}\{PROG_ID}")
+    _delete_tree(winreg.HKEY_CURRENT_USER, rf"{base}\CLSID\{THUMB_CLSID}")
     _delete_tree(winreg.HKEY_CURRENT_USER, rf"{base}\Applications\EGPlayer.exe")
     for ext in paths.VIDEO_EXTS | paths.AUDIO_EXTS:
         try:
