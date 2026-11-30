@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="assets/egplayer-light.png">
+    <img src="assets/egplayer.png" width="160" alt="EG Player icon">
+  </picture>
+</p>
+
 # EG Player
 
 A fast, lightweight Windows video player with frame-accurate scrubbing, playback speed in any
@@ -161,7 +168,8 @@ Press `F1` in the app for the full list.
 
 ```
 egplayer/
-  app.py           bootstrap, icon
+  app.py           bootstrap
+  appicon.py       window icon, follows Windows' light / dark mode
   mpvwidget.py     libmpv OpenGL viewer, zoom/pan, pixel inspector, HUD
   transport.py     seek bar + transport controls
   timeline.py      timeline view (trim / move / razor / waveforms)
@@ -177,6 +185,8 @@ egplayer/
 installer/
   EGPlayer.iss     Inno Setup script (per-user install, shortcuts, uninstaller)
   assoc.iss        generated "Open with" / Default-apps registry entries
+tools/
+  draw_icon.py     the icon's artwork; run it after changing the design (needs Edge or Chrome)
 release.ps1        version → exe → installer → latest.json → GitHub Release
 ```
 

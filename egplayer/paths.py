@@ -30,6 +30,12 @@ def bin_dir() -> Path:
     return candidates[-1]
 
 
+def assets_dir() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / "assets"
+    return source_root() / "assets"
+
+
 def setup_dll_search_path() -> None:
     """Make libmpv-2.dll and the FFmpeg DLLs findable before `import mpv`."""
     b = str(bin_dir())

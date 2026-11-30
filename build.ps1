@@ -7,7 +7,6 @@ $py = "$root\.venv\Scripts\python.exe"
 if (-not (Test-Path $py)) { throw "Run setup.ps1 first." }
 if (-not (Test-Path "$root\bin\libmpv-2.dll")) { throw "bin\libmpv-2.dll missing - run setup.ps1 first." }
 
-& $py "$root\tools\make_icon.py"
 $version = & $py "$root\tools\make_version_file.py"
 Push-Location $root
 try {
