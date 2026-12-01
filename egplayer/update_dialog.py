@@ -47,14 +47,14 @@ class UpdateDialog(QDialog):
         self._poll = QTimer(self, interval=1000, timeout=self._poll_installer)
         self._launched.connect(self._on_launched)
         self.info: updater.UpdateInfo | None = None
-        self.setWindowTitle("EG Player updates")
+        self.setWindowTitle("Lyrelight updates")
         self.setMinimumWidth(560)
         lay = QVBoxLayout(self)
         lay.setSpacing(10)
 
         where = updater.installed_dir()
         kind = "installed" if where else "portable copy" if getattr(sys, "frozen", False) else "running from source"
-        head = QLabel(f"<span style='font-size:15px; font-weight:600'>EG Player {__version__}</span>"
+        head = QLabel(f"<span style='font-size:15px; font-weight:600'>Lyrelight {__version__}</span>"
                       f"&nbsp;&nbsp;<span style='color:#8b8b93'>{kind}</span>")
         lay.addWidget(head)
         self.status = QLabel("")
@@ -82,12 +82,12 @@ class UpdateDialog(QDialog):
         row.addWidget(browse)
         gl.addLayout(row)
         hint = QLabel("Where new versions are published: a GitHub repository (owner/repo — attach "
-                      "EGPlayer-Setup-&lt;version&gt;.exe to a Release), a link to a latest.json manifest, "
+                      "Lyrelight-Setup-&lt;version&gt;.exe to a Release), a link to a latest.json manifest, "
                       "or a local / network folder that holds the installers (release.ps1 writes one).")
         hint.setWordWrap(True)
         hint.setProperty("dim", True)
         gl.addWidget(hint)
-        self.auto = QCheckBox("Check for updates automatically when EG Player starts")
+        self.auto = QCheckBox("Check for updates automatically when Lyrelight starts")
         self.auto.setChecked(bool(qs.value("update/auto", True, type=bool)))
         gl.addWidget(self.auto)
         lay.addWidget(grp)
@@ -136,7 +136,7 @@ class UpdateDialog(QDialog):
             self.qs.setValue("update/source", text)
 
     def _browse(self):
-        d = QFileDialog.getExistingDirectory(self, "Folder with EG Player installers", self.src.text().strip())
+        d = QFileDialog.getExistingDirectory(self, "Folder with Lyrelight installers", self.src.text().strip())
         if d:
             self.src.setText(d.replace("/", "\\"))
             self._save_source()
@@ -187,7 +187,7 @@ class UpdateDialog(QDialog):
         self.btn_close.setText("Cancel")
         self.bar.setVisible(True)
         self.bar.setValue(0)
-        self._set_status(f"Downloading EG Player {self.info.version}…")
+        self._set_status(f"Downloading Lyrelight {self.info.version}…")
         self._downloader.start(self.info)
 
     def _on_progress(self, done, total):
@@ -240,7 +240,7 @@ class UpdateDialog(QDialog):
             return
         self._proc = proc
         self.set_updating(True)
-        self._set_status(f"Installing EG Player {self.info.version}… The app closes and restarts by itself.")
+        self._set_status(f"Installing Lyrelight {self.info.version}… The app closes and restarts by itself.")
         self._poll.start()
 
     def _poll_installer(self):

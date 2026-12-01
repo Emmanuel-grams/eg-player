@@ -1,4 +1,4 @@
-"""'Make EG Player the default' guide: opens its page in Windows Settings and tracks the types as they change."""
+"""'Make Lyrelight the default' guide: opens its page in Windows Settings and tracks the types as they change."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer
@@ -99,7 +99,7 @@ class DefaultPlayerDialog(QDialog):
         for e, it in self.items.items():
             ok = self._state[e] = defaultapp.is_ours(e)
             it.setText(0, f"{'✓' if ok else '  '}  .{e}")
-            it.setText(1, "EG Player" if ok else defaultapp.app_name(e) or "—")
+            it.setText(1, "Lyrelight" if ok else defaultapp.app_name(e) or "—")
             brush = QBrush(OK_COLOR) if ok else QBrush(QColor(theme.TEXT_DIM))
             it.setForeground(0, brush)
             it.setForeground(1, brush)
@@ -109,22 +109,22 @@ class DefaultPlayerDialog(QDialog):
         left_common = [e for e in defaultapp.COMMON if not self._state[e]]
         big = "<span style='font-size:15px; font-weight:600'>{}</span>"
         if not left:
-            self.head.setText(big.format("EG Player is your default video player"))
-            self.help.setText("Every video type opens with EG Player.")
+            self.head.setText(big.format("Lyrelight is your default video player"))
+            self.help.setText("Every video type opens with Lyrelight.")
         elif not left_common:
-            self.head.setText(big.format("EG Player is your default video player"))
+            self.head.setText(big.format("Lyrelight is your default video player"))
             self.help.setText(f"All the common types are done. The other {left} are optional.")
         else:
-            self.head.setText(big.format("Make EG Player your default video player"))
+            self.head.setText(big.format("Make Lyrelight your default video player"))
             if self._started:
                 self.help.setText(
                     "Windows only lets <b>you</b> change default apps. On the Settings page that opened, click the app "
-                    "shown under <b>.{}</b>, choose <b>EG Player</b>, then <b>Set default</b>. Do the same for the other "
+                    "shown under <b>.{}</b>, choose <b>Lyrelight</b>, then <b>Set default</b>. Do the same for the other "
                     "types not ticked below; this list updates as you go. The common types are enough for almost every "
                     "video.".format(left_common[0]))
             else:
                 self.help.setText(
-                    "Windows only lets <b>you</b> change default apps. <b>Make default</b> opens EG Player's page in "
+                    "Windows only lets <b>you</b> change default apps. <b>Make default</b> opens Lyrelight's page in "
                     "Windows Settings, and this list shows which types are done.")
         self.btn_go.setText("Open Windows Settings" if self._started else "Make default")
         self.btn_go.setVisible(bool(left))

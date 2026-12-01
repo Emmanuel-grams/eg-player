@@ -41,7 +41,7 @@ class RestoreDialog(QDialog):
                 lay.addWidget(lab)
         n = b.left_out
         note = QLabel((f"{n} {'entry is' if n == 1 else 'entries are'} left out: unknown, damaged, or not safe to take from a file "
-                       "(such as folders on other computers). " if n else "") + "EG Player starts anew afterwards.")
+                       "(such as folders on other computers). " if n else "") + "Lyrelight starts anew afterwards.")
         note.setProperty("dim", True)
         note.setWordWrap(True)
         lay.addWidget(note)

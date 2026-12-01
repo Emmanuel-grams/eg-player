@@ -1,4 +1,4 @@
-# Builds a standalone dist\EGPlayer\EGPlayer.exe (no Python needed on the target PC).
+# Builds a standalone dist\Lyrelight\Lyrelight.exe (no Python needed on the target PC).
 # Usage:  powershell -ExecutionPolicy Bypass -File build.ps1
 # To make an installer + update manifest as well, use release.ps1 instead.
 $ErrorActionPreference = "Stop"
@@ -13,14 +13,14 @@ $oldPath = $env:Path
 try {
     # PyInstaller copies in matching DLLs it finds on PATH, so keep other programs' folders out of the build
     $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
-    & $py -m PyInstaller --noconfirm --clean --windowed --name EGPlayer `
+    & $py -m PyInstaller --noconfirm --clean --windowed --name Lyrelight `
         --icon "$root\assets\egplayer.ico" `
         --version-file "$root\build\version_info.txt" `
         --distpath "$root\dist" --workpath "$root\build" --specpath "$root\build" `
         --exclude-module tkinter --exclude-module unittest --exclude-module pydoc `
         "$root\run.pyw"
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
-    $out = "$root\dist\EGPlayer"
+    $out = "$root\dist\Lyrelight"
     New-Item -ItemType Directory -Force "$out\bin" | Out-Null
     # Windows' media controls (C, compiled with Zig)
     & $py -m ziglang cc -target x86_64-windows-gnu -O2 -Wall -s -shared -o "$root\build\egmedia.dll" `
@@ -64,7 +64,7 @@ try {
     }
     Copy-Item "$root\LICENSE" "$out\LICENSE.txt" -Force
     $size = (Get-ChildItem -Recurse $out | Measure-Object Length -Sum).Sum / 1MB
-    Write-Host ("Built EG Player {0}: {1}\EGPlayer.exe  ({2:N0} MB folder)" -f $version, $out, $size)
+    Write-Host ("Built Lyrelight {0}: {1}\Lyrelight.exe  ({2:N0} MB folder)" -f $version, $out, $size)
 } finally {
     $env:Path = $oldPath
     Pop-Location

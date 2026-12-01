@@ -1,4 +1,4 @@
-"""Launch EG Player without a console window (pythonw run.pyw [file])."""
+"""Launch Lyrelight without a console window (pythonw run.pyw [file])."""
 import os
 import sys
 

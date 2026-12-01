@@ -30,7 +30,7 @@ from . import media, paths
 RATE = 16000
 FIRST_CHUNK, CHUNK = 45, 300  # seconds; the first is short so captions show up soon
 TITLE = "Automatic captions"
-HEADERS = {"User-Agent": "EGPlayer"}
+HEADERS = {"User-Agent": "Lyrelight"}
 _HOST = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/"
 VAD_FILE = "silero.bin"
 
@@ -393,7 +393,7 @@ _job_lock = threading.Lock()
 
 
 def _tie(p: subprocess.Popen) -> None:
-    """Windows ends this process together with EG Player, even if EG Player crashes or is killed."""
+    """Windows ends this process together with Lyrelight, even if Lyrelight crashes or is killed."""
     global _job_handle
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.CreateJobObjectW.restype = wintypes.HANDLE

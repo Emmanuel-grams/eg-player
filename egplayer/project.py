@@ -307,7 +307,7 @@ PROJECT_VERSION = 1
 
 def save_project(path: str, timeline: Timeline, media: list[str], settings: dict) -> None:
     data = {
-        "app": "EG Player",
+        "app": "Lyrelight",
         "version": PROJECT_VERSION,
         "media": media,
         "timeline": [c.to_dict() for c in timeline.clips],

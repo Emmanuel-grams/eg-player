@@ -1,8 +1,8 @@
-"""Which video types open with EG Player, and the way to change that.
+"""Which video types open with Lyrelight, and the way to change that.
 
 Windows 8 and later don't let an app make itself the default: an existing choice is stored in a protected key
 that only Windows' own Settings / Open-with screens may change, and without one Windows uses the only
-registered app or asks (a class default set by an app is ignored - tested on Windows 11 25H2). So EG Player
+registered app or asks (a class default set by an app is ignored - tested on Windows 11 25H2). So Lyrelight
 shows where each type stands and opens its page in Settings.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ from urllib.parse import quote
 from . import paths
 from .fileassoc import PROG_ID
 
-APP_PROG_IDS = {PROG_ID.lower(), r"applications\egplayer.exe"}
+APP_PROG_IDS = {PROG_ID.lower(), r"applications\lyrelight.exe", r"applications\egplayer.exe"}
 
 # Shown first: the types almost every video is
 COMMON = ("mp4", "mkv", "mov", "avi", "webm", "wmv", "m4v", "mpg", "mpeg", "ts", "m2ts", "flv", "3gp")
@@ -48,7 +48,7 @@ def app_name(ext: str) -> str:
 
 
 def settings_uri() -> str:
-    """EG Player's own page in Settings > Apps > Default apps (the general page on older Windows)."""
+    """Lyrelight's own page in Settings > Apps > Default apps (the general page on older Windows)."""
     scope = "registeredAppMachine"
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\RegisteredApplications") as k:

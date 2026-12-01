@@ -555,11 +555,11 @@ class MainWindow(QMainWindow):
         self._act("Previous part of the window", lambda: self._next_area(-1), "Shift+F6")
         m.addSeparator()
         if updater.installed_dir() is None:  # the installer already registers "Open with"
-            self._act("Add \"Open with EG Player\" to Explorer", self.register_assoc, menu=m)
+            self._act("Add \"Open with Lyrelight\" to Explorer", self.register_assoc, menu=m)
             self._act("Remove Explorer integration", self.unregister_assoc, menu=m)
             m.addSeparator()
         else:
-            self._act("Make EG Player the &default player…", self.show_default_dialog, menu=m)
+            self._act("Make Lyrelight the &default player…", self.show_default_dialog, menu=m)
             m.addSeparator()
         self._act("&Back up settings…", self.back_up, menu=m)
         self._act("&Restore settings…", self.restore, menu=m)
@@ -571,7 +571,7 @@ class MainWindow(QMainWindow):
         self._act("&Keyboard shortcuts", self.show_shortcuts, "F1", menu=m)
         self._act("Check for &updates…", self.check_updates, menu=m)
         m.addSeparator()
-        self._act("&About EG Player", self.show_about, menu=m)
+        self._act("&About Lyrelight", self.show_about, menu=m)
 
         # everything that works on the open video or the timeline; off while the media browser shows, so its keys
         # (letters, arrows, Space, Delete…) stay free for the list and the search box
@@ -581,8 +581,8 @@ class MainWindow(QMainWindow):
                   "Forget where videos were stopped", "Continue videos where they were stopped",
                   "Play the next video automatically", "Open videos in movie mode", "Add to the &queue…",
                   "&Accessibility…", "Caption st&yle…", "Next part of the window", "Previous part of the window",
-                  "Check for &updates…", "&About EG Player", "Make EG Player the &default player…",
-                  "Add \"Open with EG Player\" to Explorer", "Remove Explorer integration"}
+                  "Check for &updates…", "&About Lyrelight", "Make Lyrelight the &default player…",
+                  "Add \"Open with Lyrelight\" to Explorer", "Remove Explorer integration"}
         self._player_actions = [a for a in self.actions() if a.text() not in always]
 
     def _connect(self):
@@ -865,7 +865,7 @@ class MainWindow(QMainWindow):
             return
         link = sources.clean_link(text)
         if not link:
-            QMessageBox.information(self, "Open web link", "This isn't a link EG Player can open. It should start with "
+            QMessageBox.information(self, "Open web link", "This isn't a link Lyrelight can open. It should start with "
                                     "https://, http://, rtsp:// or rtmp://.")
             return
         self.open_any([link])
@@ -2203,11 +2203,11 @@ class MainWindow(QMainWindow):
 
     def back_up(self):
         f, _ = QFileDialog.getSaveFileName(self, "Back up settings", os.path.join(
-            str(Path.home() / "Documents"), f"EG Player settings {time.strftime('%Y-%m-%d')}.egsettings"), "EG Player settings (*.egsettings)")
+            str(Path.home() / "Documents"), f"Lyrelight settings {time.strftime('%Y-%m-%d')}.lyresettings"), "Lyrelight settings (*.lyresettings)")
         if not f:
             return
-        if not f.lower().endswith(".egsettings"):
-            f += ".egsettings"
+        if not f.lower().endswith(".lyresettings"):
+            f += ".lyresettings"
         self._save_position()
         try:
             backup.write(f, backup.collect(self.qs, self.positions, self.lists, self.playq.items))
@@ -2217,7 +2217,7 @@ class MainWindow(QMainWindow):
 
     def restore(self):
         f, _ = QFileDialog.getOpenFileName(self, "Restore settings", str(Path.home() / "Documents"),
-                                           "EG Player settings (*.egsettings);;All files (*.*)")
+                                           "Lyrelight settings (*.lyresettings *.egsettings);;All files (*.*)")
         if not f:
             return
         try:
@@ -2632,7 +2632,9 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Saved {out}", 8000)
 
     def _snapshot_dir(self) -> str:
-        d = Path(self.qs.value("snapshot_dir", str(Path.home() / "Pictures" / "EG Player")))
+        pics = Path.home() / "Pictures"
+        was = pics / "EG Player"  # its first name
+        d = Path(self.qs.value("snapshot_dir", str(was if was.is_dir() else pics / "Lyrelight")))
         d.mkdir(parents=True, exist_ok=True)
         return str(d)
 
@@ -2853,8 +2855,8 @@ class MainWindow(QMainWindow):
             self.viewer.overlay.osd("Captions can be made for video files only", 2.5)
             return
         if not captions.available():
-            QMessageBox.information(self, "Create captions", "The speech engine isn't installed with this copy of EG Player. "
-                                    "Run setup.ps1, or install EG Player again.")
+            QMessageBox.information(self, "Create captions", "The speech engine isn't installed with this copy of Lyrelight. "
+                                    "Run setup.ps1, or install Lyrelight again.")
             return
         if not self.viewer.tracks("audio"):
             self.viewer.overlay.osd("This video has no sound")
@@ -3275,7 +3277,7 @@ class MainWindow(QMainWindow):
         if not self._maybe_save():
             return
         start = self.qs.value("project_dir", str(Path.home() / "Videos"))
-        path, _ = QFileDialog.getOpenFileName(self, "Open project", start, "EG Player project (*.egproj)")
+        path, _ = QFileDialog.getOpenFileName(self, "Open project", start, "Lyrelight project (*.egproj)")
         if path:
             self.open_project(path)
 
@@ -3310,7 +3312,7 @@ class MainWindow(QMainWindow):
         if ask or not path:
             start = self.project_path or os.path.join(self.qs.value("project_dir", str(Path.home() / "Videos")),
                                                       "Untitled.egproj")
-            path, _ = QFileDialog.getSaveFileName(self, "Save project", start, "EG Player project (*.egproj)")
+            path, _ = QFileDialog.getSaveFileName(self, "Save project", start, "Lyrelight project (*.egproj)")
             if not path:
                 return False
         try:
@@ -3375,12 +3377,12 @@ class MainWindow(QMainWindow):
         b = self.btn_update
         if info is not None and info.is_newer:
             b.setText(f"  ↑  Update to {info.version}  ")
-            b.setToolTip(f"EG Player {info.version} is available (you have {paths.APP_VERSION}). Click to install.")
+            b.setToolTip(f"Lyrelight {info.version} is available (you have {paths.APP_VERSION}). Click to install.")
             b.setStyleSheet(f"QToolButton {{ background: {theme.ACCENT}; color: #141414; font-weight: 600; "
                             f"border-radius: 4px; padding: 1px 6px; }}")
         else:
             b.setText(f"v{paths.APP_VERSION}  ·  Check for updates")
-            b.setToolTip("Check for a newer version of EG Player")
+            b.setToolTip("Check for a newer version of Lyrelight")
             b.setStyleSheet(f"QToolButton {{ color: {theme.TEXT_DIM}; padding: 1px 6px; }}"
                             f"QToolButton:hover {{ color: {theme.TEXT}; }}")
 
@@ -3405,7 +3407,7 @@ class MainWindow(QMainWindow):
         self.qs.setValue("update/last", time.time())
         self._on_update_found(info if info.is_newer else None)
         if info.is_newer:
-            self.statusBar().showMessage(f"EG Player {info.version} is available — click “Update” "
+            self.statusBar().showMessage(f"Lyrelight {info.version} is available — click “Update” "
                                          f"at the bottom right to install it.", 15000)
 
     def _on_update_found(self, info):
@@ -3435,12 +3437,12 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, paths.APP_NAME, f"Could not register: {e}")
             return
         QMessageBox.information(self, paths.APP_NAME,
-                                f"EG Player now appears under “Open with” for {n} media file types.\n\n"
+                                f"Lyrelight now appears under “Open with” for {n} media file types.\n\n"
                                 "To make it the default player: right-click a video → Open with → "
-                                "Choose another app → EG Player → Always.")
+                                "Choose another app → Lyrelight → Always.")
 
     def show_default_dialog(self, *_, auto: bool = False):
-        """Guide for making EG Player the default video player (Tools menu, or the installer checkbox)."""
+        """Guide for making Lyrelight the default video player (Tools menu, or the installer checkbox)."""
         if self._default_dialog is not None:
             self._default_dialog.raise_()
             return

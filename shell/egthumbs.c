@@ -1,5 +1,5 @@
-/* EG Player thumbnail provider: shows a video frame (or an audio file's cover) in Explorer for files
- * whose default app is EG Player.
+/* Lyrelight thumbnail provider: shows a video frame (or an audio file's cover) in Explorer for files
+ * whose default app is Lyrelight.
  *
  * It is a small COM DLL (IThumbnailProvider) with no FFmpeg code of its own. It runs the bundled
  * ..\bin\ffprobe.exe and ..\bin\ffmpeg.exe, reads one BMP frame from a pipe and returns it as a bitmap.

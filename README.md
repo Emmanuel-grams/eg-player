@@ -1,20 +1,32 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="assets/egplayer-light.png">
-    <img src="assets/egplayer.png" width="160" alt="EG Player icon">
+    <img src="assets/egplayer.png" width="160" alt="Lyrelight icon">
   </picture>
 </p>
 
-# EG Player
+# Lyrelight
 
 A fast, lightweight Windows video player with frame-accurate scrubbing, playback speed in any
 percentage, pixel-level detail viewing and a small DaVinci Resolve-style editor.
+Until version 1.4 it was called EG Player.
+
+<p align="center">
+  <a href="docs/preview.mp4">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="docs/preview.png">
+      <img src="docs/preview.webp" width="900" alt="A short film of Lyrelight: the media browser, the player frame by frame, movie mode, enhancements, the equalizer, the editor, and high contrast">
+    </picture>
+  </a>
+  <br>
+  <sub>The player itself, 47 seconds. Click for the <a href="docs/preview.mp4">sharper film (MP4)</a>. The videos in it were painted for it.</sub>
+</p>
 
 - **Plays almost any video:** MP4, MKV, MOV, AVI, WebM, WMV, FLV, TS/M2TS, MPG, VOB, MXF, 3GP, OGV
   and many more. Codecs include H.264, HEVC/H.265 (incl. 10-bit/HDR), AV1, VP9, ProRes, DNxHD, MPEG-2/4,
   FFV1 and others. Playback uses libmpv/FFmpeg with GPU decoding (NVDEC/D3D11/DXVA2) and falls back
   to the CPU when needed.
-- **Media browser:** starting EG Player on its own opens a searchable grid of all your videos with thumbnails,
+- **Media browser:** starting Lyrelight on its own opens a searchable grid of all your videos with thumbnails,
   length and resolution. Scan the whole PC, or pick folders. Sort, search, browse by folder, resize the
   thumbnails, and see what you played recently. Opening a video file goes straight to the player. Point at a
   thumbnail and it runs through frames from the whole video; move along it to look around.
@@ -31,7 +43,7 @@ percentage, pixel-level detail viewing and a small DaVinci Resolve-style editor.
   finished, and a *Continue watching* list. At the end of a video the next one in the list is offered.
 - **Subtitles and audio tracks:** pick tracks by name, load or drop subtitle files, shift their timing, change their
   size.
-- **Automatic captions:** EG Player can listen to a video and write its captions, on your PC with nothing uploaded.
+- **Automatic captions:** Lyrelight can listen to a video and write its captions, on your PC with nothing uploaded.
   They appear while they're being made. Best in English and other widely spoken languages.
 - **Picture quality:** frames are decoded bit-exact. There is no debanding, denoising or sharpening unless you switch
   it on for movie mode, and never in the editor or in exports.
@@ -76,22 +88,22 @@ percentage, pixel-level detail viewing and a small DaVinci Resolve-style editor.
 
 ## Installing
 
-Download `EGPlayer-Setup-<version>.exe` from the
+Download `Lyrelight-Setup-<version>.exe` from the
 [latest release](https://github.com/Emmanuel-grams/eg-player/releases/latest) and run it. The
 installer isn't code-signed, so Windows SmartScreen may show "Windows protected your PC" the first
 time: click **More info → Run anyway**. The installer:
 
-- installs for the current user into `%LOCALAPPDATA%\Programs\EG Player` with no admin prompt
+- installs for the current user into `%LOCALAPPDATA%\Programs\Lyrelight` (an updated EG Player stays in its folder) with no admin prompt
   (choose "Install for all users" in the first dialog if you want Program Files instead);
 - adds Start-menu and, optionally, desktop shortcuts, plus an *Apps & features* entry with a proper
   uninstaller;
-- adds **EG Player to "Open with"** for 92 video and audio file types and registers it under
+- adds **Lyrelight to "Open with"** for 92 video and audio file types and registers it under
   *Settings → Apps → Default apps*;
-- has an optional checkbox, **Make EG Player the default video player**. Windows only lets *you* change a
-  default app, so after installing, EG Player opens its page in Windows Settings with a small guide beside it
-  that ticks off each type as you set it. *Tools → Make EG Player the default player…* opens the same guide
-  later. Types that no other app handles open with EG Player already;
-- adds **Explorer thumbnails** for every file type whose default app is EG Player: a frame from the
+- has an optional checkbox, **Make Lyrelight the default video player**. Windows only lets *you* change a
+  default app, so after installing, Lyrelight opens its page in Windows Settings with a small guide beside it
+  that ticks off each type as you set it. *Tools → Make Lyrelight the default player…* opens the same guide
+  later. Types that no other app handles open with Lyrelight already;
+- adds **Explorer thumbnails** for every file type whose default app is Lyrelight: a frame from the
   video, or the cover picture for audio. FFmpeg makes them, so formats Windows can't preview itself
   (FLV, MXF, HEVC, AV1…) get one too. File types that open with another app are left alone.
 
@@ -100,30 +112,30 @@ your preferences.
 
 ## Updating
 
-The status bar shows **v1.x.y · Check for updates** at the bottom right. EG Player also checks quietly
+The status bar shows **v1.x.y · Check for updates** at the bottom right. Lyrelight also checks quietly
 each time it starts. When a newer version exists, the button turns orange and reads
 **↑ Update to x.y.z**. Click it, then **Download and install**. The installer is SHA-256 verified,
-then EG Player closes, updates and starts again by itself. *Help → Check for updates…* opens the same
+then Lyrelight closes, updates and starts again by itself. *Help → Check for updates…* opens the same
 dialog.
 
 Updates come from this repository's
-[GitHub Releases](https://github.com/Emmanuel-grams/eg-player/releases), so every PC with EG Player
+[GitHub Releases](https://github.com/Emmanuel-grams/eg-player/releases), so every PC with Lyrelight
 installed gets them. The **update source** can be changed in that dialog:
 
 | Source | Example |
 |---|---|
-| A GitHub repository | `Emmanuel-grams/eg-player` (the default). Uses the latest Release's `EGPlayer-Setup-<ver>.exe` |
+| A GitHub repository | `Emmanuel-grams/eg-player` (the default). Uses the latest Release's `Lyrelight-Setup-<ver>.exe` |
 | A folder (local or network share) | `D:\Claude Code\EG-Videoplayer\releases`, or any folder `release.ps1` wrote |
-| A URL to a manifest | `https://example.com/egplayer/latest.json` |
+| A URL to a manifest | `https://example.com/lyrelight/latest.json` |
 
-EG Player isn't code-signed, so security software treats each new version as an unknown program:
+Lyrelight isn't code-signed, so security software treats each new version as an unknown program:
 
 - **Antivirus may hold the installer back.** Avast's CyberCapture, for example, blocks new unsigned
   programs downloaded from the internet until it has analysed them. The update dialog then says the
   installer was blocked. Allow the file in your antivirus, or wait for its check to finish, and click
   **Download and install** again. Or click **Show installer** and run it yourself.
 - **The first start after an update can take up to about a minute** while Microsoft Defender checks
-  the new `EGPlayer.exe`. Later starts take about 1 s.
+  the new `Lyrelight.exe`. Later starts take about 1 s.
 
 Signing the installer and the exe with a code-signing certificate removes both.
 
@@ -135,8 +147,8 @@ powershell -ExecutionPolicy Bypass -File release.ps1 -Version 1.2.0 -Notes "What
 
 This one command:
 
-1. stamps the version into `egplayer\version.py` and builds `dist\EGPlayer\EGPlayer.exe`;
-2. compiles `releases\EGPlayer-Setup-1.2.0.exe` with Inno Setup and writes `releases\latest.json`
+1. stamps the version into `egplayer\version.py` and builds `dist\Lyrelight\Lyrelight.exe`;
+2. compiles `releases\Lyrelight-Setup-1.2.0.exe` with Inno Setup and writes `releases\latest.json`
    (version, SHA-256, notes), keeping the newest two installers;
 3. commits and pushes the code, tags it `v1.2.0`, and publishes a GitHub Release with the installer
    attached. The notes become the release notes shown in the update dialog.
@@ -152,16 +164,16 @@ git clone https://github.com/Emmanuel-grams/eg-player.git
 cd eg-player
 powershell -ExecutionPolicy Bypass -File setup.ps1 -InstallerTools  # venv, libmpv, FFmpeg, whisper.cpp, Inno Setup, gh, git
 .venv\Scripts\pythonw.exe run.pyw [video file]
-powershell -ExecutionPolicy Bypass -File build.ps1                  # just dist\EGPlayer\EGPlayer.exe
+powershell -ExecutionPolicy Bypass -File build.ps1                  # just dist\Lyrelight\Lyrelight.exe
 ```
 
 A portable or source copy, with no installer, can add itself to *Open with* through
-**Tools → Add "Open with EG Player" to Explorer**. The menu hides that item in installed copies,
+**Tools → Add "Open with Lyrelight" to Explorer**. The menu hides that item in installed copies,
 because the installer already handles it.
 
 ## The media browser
 
-It opens whenever EG Player starts without a video; the **Media browser** and **Player** tabs (`Ctrl+1`,
+It opens whenever Lyrelight starts without a video; the **Media browser** and **Player** tabs (`Ctrl+1`,
 `Ctrl+2`) switch between the two, and the video pauses while you browse.
 
 - **Scan this PC** looks on every internal and USB drive. It skips Windows, hidden folders, and videos that
@@ -178,7 +190,7 @@ It opens whenever EG Player starts without a video; the **Media browser** and **
 - A line along the bottom of a thumbnail shows how far you watched, a tick that you finished. Right-click to play
   from the beginning or to mark a video as watched.
 
-The list, your positions and favourites are stored in `%LOCALAPPDATA%\EGPlayer` (`library.json`, `positions.json`,
+The list, your positions and favourites are stored in `%LOCALAPPDATA%\EGPlayer`, named after its first name (`library.json`, `positions.json`,
 `lists.json`) on this PC only, and removed on uninstall. *Playback → Continue videos where they were stopped* turns that off, and
 *Forget where videos were stopped* clears it.
 
@@ -296,7 +308,7 @@ the first flashes and can miss some, so it doesn't make a video safe for people 
   that it works offline. *Tools → Remove speech models…* frees the space.
 - It starts at the point you're watching and runs at low priority. Captions show up as they're ready. Measured on an
   i9-12900K: 1 hour of video takes about 2.5 minutes (Fast), 7.5 (Balanced) or 23 (Best); slower PCs take longer.
-- Music, noise and silence are skipped. The engine is a separate program that Windows ends together with EG Player.
+- Music, noise and silence are skipped. The engine is a separate program that Windows ends together with Lyrelight.
 - The language is detected, or choose it. Fast and Balanced can translate to English.
 - Finished captions come back each time you open the video. *Save the captions as…* writes an `.srt`, and an option
   saves one next to the video (`name.auto.en.srt`) for other players.
@@ -402,7 +414,7 @@ egplayer/
   media.py         ffprobe, thumbnails, waveform peaks
   updater.py       update sources (folder / GitHub / URL), download + SHA-256, silent install
   update_dialog.py "Check for updates" dialog
-  defaultapp.py    which types open with EG Player, link to Windows' Default apps page
+  defaultapp.py    which types open with Lyrelight, link to Windows' Default apps page
   default_dialog.py "Default video player" guide
   version.py       app version + default update source (written by release.ps1)
   mainwindow.py    glue, menus, shortcuts, status-bar update button
@@ -410,7 +422,7 @@ shell/
   egthumbs.c       Explorer thumbnail provider DLL (built with Zig by build.ps1)
   egmedia.c        Windows' media controls DLL (built with Zig by setup.ps1 and build.ps1)
 installer/
-  EGPlayer.iss     Inno Setup script (per-user install, shortcuts, uninstaller)
+  Lyrelight.iss     Inno Setup script (per-user install, shortcuts, uninstaller)
   assoc.iss        generated "Open with" / Default-apps registry entries
 tools/
   draw_icon.py     the icon's artwork; run it after changing the design (needs Edge or Chrome)
@@ -424,12 +436,12 @@ release.ps1        version → exe → installer → latest.json → GitHub Rele
   beyond fades.
 - Fades are rendered on export only; the viewer doesn't preview them.
 - Reverse playback (`J`) needs the decoder to buffer whole GOPs. Some very long-GOP 4K files can't
-  play backwards, and EG Player then tells you to step with `←` instead.
+  play backwards, and Lyrelight then tells you to step with `←` instead.
 - Stream-copy export cuts on keyframes. Use a lossless re-encode preset for frame-exact lossless cuts.
 
 ## Licence
 
-EG Player is free software under the [GNU General Public License v3.0](LICENSE).
+Lyrelight is free software under the [GNU General Public License v3.0](LICENSE).
 
 The licences of everything it comes with are in [tools/licenses](tools/licenses) and, in an installed copy, in `licenses`.
 

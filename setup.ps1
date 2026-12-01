@@ -1,4 +1,4 @@
-# Sets up EG Player for running from source:
+# Sets up Lyrelight for running from source:
 #   - creates .venv (Python 3.10+) and installs PySide6-Essentials, python-mpv, PyInstaller
 #   - downloads libmpv (shinchiro/mpv-winbuild-cmake), FFmpeg (BtbN/FFmpeg-Builds, GPL shared) and, for automatic
 #     captions, whisper.cpp (ggml-org) with the Silero speech detector into .\bin
@@ -18,14 +18,14 @@ if (-not (Test-Path "$root\.venv\Scripts\python.exe")) {
 }
 & "$root\.venv\Scripts\python.exe" -m pip install --upgrade pip --quiet
 & "$root\.venv\Scripts\python.exe" -m pip install -r "$root\requirements.txt"
-# Windows' media controls, a small DLL of EG Player's own
+# Windows' media controls, a small DLL of Lyrelight's own
 & "$root\.venv\Scripts\python.exe" -m ziglang cc -target x86_64-windows-gnu -O2 -s -shared -o "$bin\egmedia.dll" "$root\shell\egmedia.c" -lole32 -luser32
 if ($LASTEXITCODE -ne 0) { throw "compiling egmedia.dll failed" }
 Remove-Item "$bin\egmedia.lib" -ErrorAction SilentlyContinue
 
-$tmp = Join-Path $env:TEMP ("egplayer_setup_" + [guid]::NewGuid().ToString("N"))
+$tmp = Join-Path $env:TEMP ("lyrelight_setup_" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force $tmp | Out-Null
-$hdr = @{ "User-Agent" = "egplayer-setup" }
+$hdr = @{ "User-Agent" = "lyrelight-setup" }
 # every download must match the SHA-256 GitHub publishes for it
 function Get-Asset($asset, $file) {
     if (-not $asset) { throw "download not found" }
@@ -112,4 +112,4 @@ try {
 } finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
-Write-Host "Done. Start with:  .venv\Scripts\pythonw.exe run.pyw   (or run build.ps1 for EGPlayer.exe)"
+Write-Host "Done. Start with:  .venv\Scripts\pythonw.exe run.pyw   (or run build.ps1 for Lyrelight.exe)"

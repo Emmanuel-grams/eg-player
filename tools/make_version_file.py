@@ -1,4 +1,4 @@
-"""Write build/version_info.txt (Windows version resource for EGPlayer.exe) from egplayer/version.py."""
+"""Write build/version_info.txt (Windows version resource for Lyrelight.exe) from egplayer/version.py."""
 import os
 import re
 import sys
@@ -14,12 +14,12 @@ text = f"""VSVersionInfo(
                     subtype=0x0, date=(0, 0)),
   kids=[
     StringFileInfo([StringTable('040904B0', [
-      StringStruct('CompanyName', 'EG Player'),
-      StringStruct('FileDescription', 'EG Player'),
+      StringStruct('CompanyName', 'Lyrelight'),
+      StringStruct('FileDescription', 'Lyrelight'),
       StringStruct('FileVersion', '{ver}'),
-      StringStruct('InternalName', 'EGPlayer'),
-      StringStruct('OriginalFilename', 'EGPlayer.exe'),
-      StringStruct('ProductName', 'EG Player'),
+      StringStruct('InternalName', 'Lyrelight'),
+      StringStruct('OriginalFilename', 'Lyrelight.exe'),
+      StringStruct('ProductName', 'Lyrelight'),
       StringStruct('ProductVersion', '{ver}')])]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]
@@ -31,8 +31,8 @@ open(out, "w", encoding="utf-8").write(text)
 
 # the same for the DLLs (compiled in by build.ps1)
 c = ",".join(str(n) for n in nums)
-for rc_name, description, dll in (("egthumbs", "EG Player thumbnail provider", f"EGThumbs-{ver}.dll"),
-                                  ("egmedia", "EG Player media controls", "egmedia.dll")):
+for rc_name, description, dll in (("egthumbs", "Lyrelight thumbnail provider", f"EGThumbs-{ver}.dll"),
+                                  ("egmedia", "Lyrelight media controls", "egmedia.dll")):
     rc = f"""1 VERSIONINFO
 FILEVERSION {c}
 PRODUCTVERSION {c}
@@ -43,11 +43,11 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "CompanyName", "EG Player"
+      VALUE "CompanyName", "Lyrelight"
       VALUE "FileDescription", "{description}"
       VALUE "FileVersion", "{ver}"
       VALUE "OriginalFilename", "{dll}"
-      VALUE "ProductName", "EG Player"
+      VALUE "ProductName", "Lyrelight"
       VALUE "ProductVersion", "{ver}"
     END
   END

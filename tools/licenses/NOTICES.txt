@@ -1,4 +1,4 @@
-EG Player is free software under the GNU General Public License, version 3 (LICENSE.txt in the program's folder).
+Lyrelight is free software under the GNU General Public License, version 3 (LICENSE.txt in the program's folder).
 Its source: https://github.com/Emmanuel-grams/eg-player
 
 It is made with, and comes with, the work of others:
@@ -8,7 +8,7 @@ libmpv (bin\libmpv-2.dll)
     Source: https://github.com/mpv-player/mpv
     Built by: https://github.com/shinchiro/mpv-winbuild-cmake, which lists the libraries inside it and where their
     source is (among them FFmpeg, libass, libplacebo, libbluray, libdvdnav, libdvdread, libdvdcss, OpenSSL, LuaJIT).
-    EG Player does not open copy-protected discs.
+    Lyrelight does not open copy-protected discs.
 
 FFmpeg (bin\ffmpeg.exe, ffprobe.exe, av*-*.dll, sw*-*.dll)
     GNU General Public License, version 3.
@@ -29,12 +29,12 @@ python-mpv
     (python-mpv-GPL.txt, python-mpv-LGPL.txt here).
     Source: https://github.com/jaseg/python-mpv
 
-PyInstaller (the start of EGPlayer.exe)
+PyInstaller (the start of Lyrelight.exe)
     GNU General Public License, version 2 or later, with an exception for the programs made with it
     (pyinstaller.txt here).
     Source: https://github.com/pyinstaller/pyinstaller
 
-mingw-w64 runtime (inside shell\EGThumbs-*.dll and bin\egmedia.dll, which are EG Player's own)
+mingw-w64 runtime (inside shell\EGThumbs-*.dll and bin\egmedia.dll, which are Lyrelight's own)
     Zope Public License 2.1 and others (mingw-w64.txt here).
 
 whisper.cpp, Silero VAD and the Whisper models
@@ -50,5 +50,5 @@ AutoEq (the headphone presets of the equalizer)
     MIT License, copyright (c) 2018-2022 Jaakko Pasanen (AutoEq-MIT.txt here).
     From measurements by oratory1990, crinacle, Rtings, Super Review, HypetheSonics, Innerfidelity, Kuulokenurkka,
     Regan Cipher, DHRME, Filk, Kazi, kr0mka, freeryder05, Auriculares Argentina and Headphone.com.
-    Names of headphones are trademarks of their makers, who have nothing to do with EG Player.
+    Names of headphones are trademarks of their makers, who have nothing to do with Lyrelight.
     Source: https://github.com/jaakkopasanen/AutoEq

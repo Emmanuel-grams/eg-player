@@ -7,8 +7,8 @@ from pathlib import Path
 
 from .version import __version__ as APP_VERSION  # noqa: E402
 
-APP_NAME = "EG Player"
-APP_ID = "EGPlayer"
+APP_NAME = "Lyrelight"
+APP_ID = "EGPlayer"  # what it was called until 1.4; the data folder and the settings keep it
 
 
 def source_root() -> Path:

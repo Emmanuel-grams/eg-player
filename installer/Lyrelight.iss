@@ -1,21 +1,21 @@
-; EG Player installer (Inno Setup). Built by release.ps1:
-;   ISCC.exe /DAppVersion=1.2.0 installer\EGPlayer.iss
-; Installs per-user by default (no admin prompt) into %LOCALAPPDATA%\Programs\EG Player, so the
+; Lyrelight installer (Inno Setup). Built by release.ps1:
+;   ISCC.exe /DAppVersion=1.2.0 installer\Lyrelight.iss
+; Installs per-user by default (no admin prompt) into %LOCALAPPDATA%\Programs\Lyrelight, so the
 ; in-app updater can replace it silently. "Install for all users" is offered as an option.
 
 #ifndef AppVersion
   #define AppVersion "1.0.0"
 #endif
-#define AppName "EG Player"
-#define AppExe "EGPlayer.exe"
-#define SrcDir "..\dist\EGPlayer"
+#define AppName "Lyrelight"
+#define AppExe "Lyrelight.exe"
+#define SrcDir "..\dist\Lyrelight"
 
 [Setup]
 AppId={{8E3B6D2A-5C1F-4B7E-9A2D-3F6C1E8B4A90}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
-AppPublisher=EG Player
+AppPublisher=Lyrelight
 AppComments=Fast video player with frame-accurate scrubbing, any-percentage speed and a mini editor
 VersionInfoVersion={#AppVersion}
 VersionInfoProductName={#AppName}
@@ -29,7 +29,7 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog commandline
 UsePreviousPrivileges=yes
 OutputDir=..\releases
-OutputBaseFilename=EGPlayer-Setup-{#AppVersion}
+OutputBaseFilename=Lyrelight-Setup-{#AppVersion}
 SetupIconFile=..\assets\egplayer.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
@@ -53,9 +53,9 @@ SetupLogging=yes
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "openwith"; Description: "Add EG Player to the ""Open with"" menu for video and audio files"; GroupDescription: "Windows integration:"
+Name: "openwith"; Description: "Add Lyrelight to the ""Open with"" menu for video and audio files"; GroupDescription: "Windows integration:"
 ; opt-in. Windows protects existing defaults, so the app guides the user through confirming those.
-Name: "makedefault"; Description: "Make EG Player the default video player (Windows asks you to confirm)"; GroupDescription: "Windows integration:"; Flags: unchecked
+Name: "makedefault"; Description: "Make Lyrelight the default video player (Windows asks you to confirm)"; GroupDescription: "Windows integration:"; Flags: unchecked
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [InstallDelete]
@@ -63,10 +63,16 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Type: filesandordirs; Name: "{app}\_internal"
 ; earlier thumbnail DLLs (one still loaded by Explorer stays until a later update)
 Type: files; Name: "{app}\shell\EGThumbs-*.dll"
+; until 1.4 it was called EG Player
+Type: files; Name: "{autoprograms}\EG Player.lnk"
+Type: files; Name: "{autodesktop}\EG Player.lnk"
 
 [Files]
 Source: "{#SrcDir}\*"; DestDir: "{app}"; Excludes: "\shell\*"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SrcDir}\shell\EGThumbs-{#AppVersion}.dll"; DestDir: "{app}\shell"; Flags: onlyifdoesntexist
+
+; taskbar pins and other programs' shortcuts that still start it under its first name keep working
+Source: "{#SrcDir}\{#AppExe}"; DestDir: "{app}"; DestName: "EGPlayer.exe"; Flags: ignoreversion; Check: HadOldExe
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; Comment: "Play and edit videos"
@@ -93,6 +99,16 @@ Type: filesandordirs; Name: "{localappdata}\EGPlayer\models"
 Type: filesandordirs; Name: "{app}\shell"
 
 [Code]
+function HadOldExe: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\EGPlayer.exe'));
+end;
+
+function HadOldEntry: Boolean;
+begin
+  Result := RegKeyExists(HKA, 'Software\Classes\Applications\EGPlayer.exe');
+end;
+
 function LaunchNormally: Boolean;
 begin
   Result := WizardSilent or not WizardIsTaskSelected('makedefault');

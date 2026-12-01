@@ -1,4 +1,4 @@
-"""Per-user (HKCU, no admin) "Open with EG Player" registration for video files."""
+"""Per-user (HKCU, no admin) "Open with Lyrelight" registration for video files."""
 from __future__ import annotations
 
 import ctypes
@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import paths
 
-PROG_ID = "EGPlayer.Media"
+PROG_ID = "EGPlayer.Media"  # the name it had first: people's choice of default player hangs on it
 # Explorer thumbnail provider (shell/egthumbs.c)
 THUMB_CLSID = "{5D0F7C1E-3A94-4E0B-9C62-1B7AE84D20F3}"
 THUMB_IID = "{E357FCCD-A995-4576-B01F-234630154E96}"
@@ -32,7 +32,7 @@ def icon_path() -> str:
 
 
 def thumbs_dll() -> Path | None:
-    """The thumbnail DLL that ships next to a built EGPlayer.exe (none when running from source)."""
+    """The thumbnail DLL that ships next to a built Lyrelight.exe (none when running from source)."""
     if not getattr(sys, "frozen", False):
         return None
     dll = Path(sys.executable).resolve().parent / "shell" / f"EGThumbs-{paths.APP_VERSION}.dll"
@@ -47,20 +47,20 @@ def _set(root, sub, name, value):
 def register() -> int:
     cmd = launch_command()
     base = r"Software\Classes"
-    _set(winreg.HKEY_CURRENT_USER, rf"{base}\{PROG_ID}", "", "EG Player media file")
-    _set(winreg.HKEY_CURRENT_USER, rf"{base}\{PROG_ID}", "FriendlyTypeName", "EG Player media file")
+    _set(winreg.HKEY_CURRENT_USER, rf"{base}\{PROG_ID}", "", "Lyrelight media file")
+    _set(winreg.HKEY_CURRENT_USER, rf"{base}\{PROG_ID}", "FriendlyTypeName", "Lyrelight media file")
     ico = icon_path()
     if ico:
         _set(winreg.HKEY_CURRENT_USER, rf"{base}\{PROG_ID}\DefaultIcon", "", ico)
-    _set(winreg.HKEY_CURRENT_USER, rf"{base}\{PROG_ID}\shell\open", "", "Play with EG Player")
+    _set(winreg.HKEY_CURRENT_USER, rf"{base}\{PROG_ID}\shell\open", "", "Play with Lyrelight")
     _set(winreg.HKEY_CURRENT_USER, rf"{base}\{PROG_ID}\shell\open\command", "", cmd)
-    app_key = rf"{base}\Applications\EGPlayer.exe"
-    _set(winreg.HKEY_CURRENT_USER, app_key, "FriendlyAppName", "EG Player")
+    app_key = rf"{base}\Applications\Lyrelight.exe"
+    _set(winreg.HKEY_CURRENT_USER, app_key, "FriendlyAppName", "Lyrelight")
     _set(winreg.HKEY_CURRENT_USER, rf"{app_key}\shell\open\command", "", cmd)
     dll = thumbs_dll()
     if dll:
         clsid = rf"{base}\CLSID\{THUMB_CLSID}"
-        _set(winreg.HKEY_CURRENT_USER, clsid, "", "EG Player thumbnail provider")
+        _set(winreg.HKEY_CURRENT_USER, clsid, "", "Lyrelight thumbnail provider")
         with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, clsid, 0, winreg.KEY_WRITE) as k:
             winreg.SetValueEx(k, "DisableProcessIsolation", 0, winreg.REG_DWORD, 1)
         _set(winreg.HKEY_CURRENT_USER, rf"{clsid}\InprocServer32", "", str(dll))
@@ -97,7 +97,8 @@ def unregister() -> None:
 
     _delete_tree(winreg.HKEY_CURRENT_USER, rf"{base}\{PROG_ID}")
     _delete_tree(winreg.HKEY_CURRENT_USER, rf"{base}\CLSID\{THUMB_CLSID}")
-    _delete_tree(winreg.HKEY_CURRENT_USER, rf"{base}\Applications\EGPlayer.exe")
+    for exe in ("Lyrelight.exe", "EGPlayer.exe"):
+        _delete_tree(winreg.HKEY_CURRENT_USER, rf"{base}\Applications\{exe}")
     for ext in paths.VIDEO_EXTS | paths.AUDIO_EXTS:
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"{base}\.{ext}\OpenWithProgids", 0,

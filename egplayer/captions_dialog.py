@@ -31,7 +31,7 @@ class CaptionsDialog(QDialog):
         lay = QVBoxLayout(self)
         lay.setSpacing(10)
         what = f"for <b>{html.escape(os.path.basename(path))}</b>" if path else "for your videos"
-        head = QLabel(f"EG Player listens to the sound and writes captions {what}. It all happens on this PC: "
+        head = QLabel(f"Lyrelight listens to the sound and writes captions {what}. It all happens on this PC: "
                       f"nothing is uploaded.")
         head.setWordWrap(True)
         head.setTextFormat(Qt.RichText)

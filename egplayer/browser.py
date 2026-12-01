@@ -765,7 +765,7 @@ class MediaBrowser(QWidget):
         t.setObjectName("welcomeTitle")
         t.setAlignment(Qt.AlignCenter)
         lay.addWidget(t)
-        s = QLabel("EG Player can look through this PC, or only the folders you choose.")
+        s = QLabel("Lyrelight can look through this PC, or only the folders you choose.")
         s.setProperty("dim", True)
         s.setAlignment(Qt.AlignCenter)
         lay.addWidget(s)
@@ -1178,7 +1178,7 @@ class MediaBrowser(QWidget):
 
     def _play(self, path: str, restart: bool = False):
         if not sources.exists(path):
-            QMessageBox.information(self, "EG Player", "This disc isn't there." if sources.is_disc(path) else
+            QMessageBox.information(self, "Lyrelight", "This disc isn't there." if sources.is_disc(path) else
                                     f"This video isn't there any more:\n{path}")
             self.library.forget(path)
             return

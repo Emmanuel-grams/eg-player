@@ -1,4 +1,4 @@
-"""Finds video files. Runs as its own low-priority process (EGPlayer.exe --scan-worker), so a scan of the whole
+"""Finds video files. Runs as its own low-priority process (Lyrelight.exe --scan-worker), so a scan of the whole
 PC can't slow down playback or the window. No Qt in here: the worker must start fast.
 
 The job arrives on stdin as one JSON line; results leave on stdout as JSON lines:

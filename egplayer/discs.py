@@ -293,8 +293,8 @@ def _look_image(path: str) -> Disc | None:
 
 
 MESSAGES = {
-    "protected": "This disc is copy-protected. EG Player plays only discs without copy protection.",
+    "protected": "This disc is copy-protected. Lyrelight plays only discs without copy protection.",
     "unreadable": "This disc can't be read. It may be damaged, or copy-protected.",
-    "damaged": "This disc is damaged, so EG Player doesn't open it.",
+    "damaged": "This disc is damaged, so Lyrelight doesn't open it.",
     "none": "There's no video disc here.",
 }

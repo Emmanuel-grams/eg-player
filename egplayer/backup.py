@@ -12,7 +12,8 @@ from dataclasses import dataclass, field
 from . import access, enhance, equalizer, sources
 from .positions import KEEP, Position, Positions, norm
 
-KIND = "EG Player settings"
+KIND = "Lyrelight settings"
+KINDS = (KIND, "EG Player settings")  # its first name
 MOST_BYTES = 24 << 20
 
 _ENHANCE = {"night": ("off", "light", "strong"), "voices": ("off", "on", "more"), "preset": (*enhance.PRESETS, "custom"),
@@ -167,11 +168,11 @@ def read(path: str) -> Backup:
     try:
         data = json.loads(raw.decode("utf-8-sig"))
     except (ValueError, RecursionError) as e:
-        raise BackupError("This isn't a settings file of EG Player, or it's damaged.") from e
-    if not isinstance(data, dict) or data.get("kind") != KIND:
-        raise BackupError("This isn't a settings file of EG Player.")
+        raise BackupError("This isn't a settings file of Lyrelight, or it's damaged.") from e
+    if not isinstance(data, dict) or data.get("kind") not in KINDS:
+        raise BackupError("This isn't a settings file of Lyrelight.")
     if data.get("version") != 1:
-        raise BackupError("This file was made by a newer EG Player.")
+        raise BackupError("This file was made by a newer Lyrelight.")
     out = Backup(made=str(data.get("made", ""))[:20])
     for key, value in (data.get("settings") or {}).items() if isinstance(data.get("settings"), dict) else ():
         if key in _LISTS:

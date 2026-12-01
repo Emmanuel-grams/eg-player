@@ -1,4 +1,4 @@
-/* EG Player's side of Windows' media controls: the volume menu, the lock screen, media keys and headset buttons.
+/* Lyrelight's side of Windows' media controls: the volume menu, the lock screen, media keys and headset buttons.
  *
  * Windows calls back on threads of its own. Nothing of the player runs there: a press is written into a small
  * queue, and the player reads the queue on its own thread (egm_next). What the player wants shown goes the other
@@ -277,7 +277,7 @@ static HRESULT controls_open(Controls *c)
     void *interop = NULL;
     HRESULT hr;
     memset(c, 0, sizeof *c);
-    c->window = CreateWindowExW(WS_EX_TOOLWINDOW, L"EGPlayerMedia", L"EG Player", WS_POPUP, 0, 0, 0, 0, NULL, NULL, g_self, NULL);
+    c->window = CreateWindowExW(WS_EX_TOOLWINDOW, L"EGPlayerMedia", L"Lyrelight", WS_POPUP, 0, 0, 0, 0, NULL, NULL, g_self, NULL);
     if (!c->window) return HRESULT_FROM_WIN32(GetLastError());
     hr = factory(L"Windows.Media.SystemMediaTransportControls", &ID_Interop, &interop);
     if (SUCCEEDED(hr)) hr = FAIL_POINT(SLOT(interop, 6, HWND, const IID *, void **)(interop, c->window, &ID_Smtc, &c->smtc));

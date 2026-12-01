@@ -1,7 +1,7 @@
-# Makes a new EG Player release:
+# Makes a new Lyrelight release:
 #   1. stamps the version into egplayer\version.py
-#   2. builds dist\EGPlayer\EGPlayer.exe (build.ps1)
-#   3. compiles releases\EGPlayer-Setup-<version>.exe with Inno Setup
+#   2. builds dist\Lyrelight\Lyrelight.exe (build.ps1)
+#   3. compiles releases\Lyrelight-Setup-<version>.exe with Inno Setup
 #   4. writes releases\latest.json (version, installer, SHA-256, notes) for the in-app updater
 #   5. when the update source is a GitHub repository: commits and pushes the code, tags it
 #      v<version> and publishes a GitHub Release with the Setup exe and latest.json attached
@@ -89,16 +89,16 @@ $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe", "$env:LOCALAPPDATA
 if (-not $iscc) { throw "Inno Setup (ISCC.exe) not found - run setup.ps1 -InstallerTools" }
 & "$root\.venv\Scripts\python.exe" "$root\tools\gen_installer_assoc.py"
 New-Item -ItemType Directory -Force "$root\releases" | Out-Null
-& $iscc /Qp "/DAppVersion=$Version" "$root\installer\EGPlayer.iss"
+& $iscc /Qp "/DAppVersion=$Version" "$root\installer\Lyrelight.iss"
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup compile failed" }
-$setup = "$root\releases\EGPlayer-Setup-$Version.exe"
+$setup = "$root\releases\Lyrelight-Setup-$Version.exe"
 
 # ---- 4. update manifest
 $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
 $size = (Get-Item $setup).Length
 $manifest = [ordered]@{
     version   = $Version
-    installer = "EGPlayer-Setup-$Version.exe"
+    installer = "Lyrelight-Setup-$Version.exe"
     sha256    = $hash
     size      = $size
     date      = (Get-Date -Format "yyyy-MM-dd")
@@ -107,9 +107,9 @@ $manifest = [ordered]@{
 $json = $manifest | ConvertTo-Json
 [IO.File]::WriteAllText("$root\releases\latest.json", $json, (New-Object Text.UTF8Encoding($false)))
 
-$old = Get-ChildItem "$root\releases" -Filter "EGPlayer-Setup-*.exe" |
-    Where-Object { $_.Name -match '^EGPlayer-Setup-(\d+\.\d+\.\d+)\.exe$' } |
-    Sort-Object { [version]($_.Name -replace '^EGPlayer-Setup-|\.exe$', '') } -Descending |
+$old = Get-ChildItem "$root\releases" -Filter "*-Setup-*.exe" |
+    Where-Object { $_.Name -match '^(Lyrelight|EGPlayer)-Setup-(\d+\.\d+\.\d+)\.exe$' } |
+    Sort-Object { [version]($_.Name -replace '^\w+-Setup-|\.exe$', '') } -Descending |
     Select-Object -Skip ([Math]::Max(1, $Keep))
 $old | ForEach-Object { Remove-Item $_.FullName; Write-Host "  removed old installer $($_.Name)" }
 
@@ -119,23 +119,27 @@ if ($repo) {
         Write-Host "Pushing the code to GitHub..."
         Invoke-Tool $git @("-C", $root, "add", "-A")
         if (-not (Test-Quiet $git @("-C", $root, "diff", "--cached", "--quiet"))) {
-            Invoke-Tool $git @("-C", $root, "commit", "-q", "-m", "EG Player $Version")
+            Invoke-Tool $git @("-C", $root, "commit", "-q", "-m", "Lyrelight $Version")
         }
-        Invoke-Tool $git @("-C", $root, "tag", "-a", $tag, "-m", "EG Player $Version")
+        Invoke-Tool $git @("-C", $root, "tag", "-a", $tag, "-m", "Lyrelight $Version")
         Invoke-Tool $git @("-C", $root, "push", "-q", "origin", "HEAD")
         Invoke-Tool $git @("-C", $root, "push", "-q", "origin", $tag)
     }
     Write-Host ("Uploading the installer to GitHub ({0:N0} MB)..." -f ($size / 1MB))
-    $nf = Join-Path $env:TEMP "egplayer-release-notes.md"
-    $body = if ($Notes.Trim()) { $Notes } else { "EG Player $Version" }
+    $nf = Join-Path $env:TEMP "lyrelight-release-notes.md"
+    $body = if ($Notes.Trim()) { $Notes } else { "Lyrelight $Version" }
     [IO.File]::WriteAllText($nf, $body, (New-Object Text.UTF8Encoding($false)))
     try {
-        $relArgs = @("release", "create", $tag, $setup, "$root\releases\latest.json", "--repo", $repo,
-                     "--title", "EG Player $Version", "--notes-file", $nf, "--latest")
+        # copies from before 1.5 look for the installer under the player's first name
+        $first = Join-Path $env:TEMP "EGPlayer-Setup-$Version.exe"
+        Copy-Item $setup $first -Force
+        $relArgs = @("release", "create", $tag, $setup, "$first#EGPlayer-Setup-$Version.exe (the same file, for updating from EG Player)",
+                     "$root\releases\latest.json", "--repo", $repo,
+                     "--title", "Lyrelight $Version", "--notes-file", $nf, "--latest")
         if ($useGit) { $relArgs += "--verify-tag" }
         Invoke-Tool $gh $relArgs
     } finally {
-        Remove-Item $nf -ErrorAction SilentlyContinue
+        Remove-Item $nf, (Join-Path $env:TEMP "EGPlayer-Setup-$Version.exe") -ErrorAction SilentlyContinue
     }
 }
 

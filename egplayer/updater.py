@@ -1,13 +1,13 @@
-"""Self-update: find a newer EG Player installer, download and verify it, then run it.
+"""Self-update: find a newer Lyrelight installer, download and verify it, then run it.
 
 An update source can be
   * a GitHub repository        "owner/repo", "github:owner/repo" or "https://github.com/owner/repo"
-                               (uses the latest Release; attach EGPlayer-Setup-<ver>.exe to it)
-  * a manifest URL             "https://example.com/egplayer/latest.json"
-  * a folder (local / network) "D:\\EG Player releases" or "\\\\server\\share\\egplayer"
-                               (reads latest.json there, or picks the newest EGPlayer-Setup-*.exe)
+                               (uses the latest Release; attach Lyrelight-Setup-<ver>.exe to it)
+  * a manifest URL             "https://example.com/lyrelight/latest.json"
+  * a folder (local / network) "D:\\Lyrelight releases" or "\\\\server\\share\\lyrelight"
+                               (reads latest.json there, or picks the newest Lyrelight-Setup-*.exe)
 
-latest.json: {"version": "1.2.0", "installer": "EGPlayer-Setup-1.2.0.exe", "sha256": "...",
+latest.json: {"version": "1.2.0", "installer": "Lyrelight-Setup-1.2.0.exe", "sha256": "...",
               "notes": "What's new", "date": "2026-11-26", "size": 123456}
 """
 from __future__ import annotations
@@ -30,8 +30,9 @@ from PySide6.QtCore import QObject, Signal
 from . import paths
 from .version import __version__
 
-INSTALLER_RE = re.compile(r"^EGPlayer-Setup-(\d+(?:\.\d+){0,3})\.exe$", re.I)
-HEADERS = {"User-Agent": "EGPlayer-Updater"}
+# Releases carry the same installer under its first name too, for copies from before 1.5
+INSTALLER_RE = re.compile(r"^(?:Lyrelight|EGPlayer)-Setup-(\d+(?:\.\d+){0,3})\.exe$", re.I)
+HEADERS = {"User-Agent": "Lyrelight-Updater"}
 TIMEOUT = 20
 
 
@@ -115,9 +116,10 @@ def _check_github(repo: str) -> UpdateInfo:
                               "Try again in an hour.") from e
         raise
     assets = rel.get("assets") or []
-    inst = next((a for a in assets if INSTALLER_RE.match(a.get("name", ""))), None)
+    inst = next((a for name in ("lyrelight", "egplayer") for a in assets
+                 if INSTALLER_RE.match(a.get("name", "")) and a["name"].lower().startswith(name)), None)
     if inst is None:
-        raise UpdateError(f"The latest release of {repo} has no EGPlayer-Setup-<version>.exe attached.")
+        raise UpdateError(f"The latest release of {repo} has no Lyrelight-Setup-<version>.exe attached.")
     version = (rel.get("tag_name") or "").lstrip("vV") or INSTALLER_RE.match(inst["name"]).group(1)
     sha = ""
     digest = inst.get("digest") or ""
@@ -160,7 +162,7 @@ def _check_folder(folder: str) -> UpdateInfo:
     found = [(parse_version(m.group(1)), m.group(1), f) for f in p.iterdir()
              if (m := INSTALLER_RE.match(f.name))]
     if not found:
-        raise UpdateError(f"No EGPlayer-Setup-<version>.exe found in\n{p}")
+        raise UpdateError(f"No Lyrelight-Setup-<version>.exe found in\n{p}")
     _, ver, f = max(found)
     return UpdateInfo(ver, str(f), size=f.stat().st_size, source=str(p))
 
@@ -180,10 +182,10 @@ def download(info: UpdateInfo, progress=None, cancel: threading.Event | None = N
     dest_dir.mkdir(parents=True, exist_ok=True)
     name = Path(urllib.parse.urlparse(info.location).path).name if info.is_url else Path(info.location).name
     if not INSTALLER_RE.match(name):
-        name = f"EGPlayer-Setup-{info.version}.exe"
+        name = f"Lyrelight-Setup-{info.version}.exe"
     dest = dest_dir / name
     part = dest.with_suffix(".part")
-    for old in dest_dir.glob("EGPlayer-Setup-*"):  # previous downloads are no longer needed
+    for old in [f for n in ("Lyrelight", "EGPlayer") for f in dest_dir.glob(f"{n}-Setup-*")]:  # previous downloads
         if old.name != dest.name:
             try:
                 old.unlink()

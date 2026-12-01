@@ -33,7 +33,7 @@ PRESETS: list[Preset] = [
            ["-c:v", "ffv1", "-level", "3", "-g", "1", "-slices", "16", "-slicecrc", "1"], ["-c:a", "flac"],
            lossless=True,
            note="Mathematically lossless intra-frame archive codec. Every decoded pixel is kept bit-exact. "
-                "Large files; plays in EG Player, VLC, mpv, Resolve."),
+                "Large files; plays in Lyrelight, VLC, mpv, Resolve."),
     Preset("h264ll", "Lossless — H.264 (qp 0) + FLAC (.mkv)", "mkv",
            ["-c:v", "libx264", "-qp", "0", "-preset", "slow"], ["-c:a", "flac"], lossless=True,
            note="Lossless H.264: bit-exact pixels, much smaller than FFV1. Some hardware players can't "
