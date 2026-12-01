@@ -35,6 +35,7 @@ ICONS = {
     "cloud": "", "broken": "", "library": "", "check": "",
     "close": "", "shuffle": "", "repeat": "", "repeat_one": "", "movie": "",
     "back": "", "cc": "", "replay": "",
+    "star": "\ue734", "star_on": "\ue735", "later": "\ue823",
     "enhance": "", "mini": "", "chapters": "", "moon": "",
 }
 
@@ -211,6 +212,11 @@ QSlider::groove:horizontal {{ height: 4px; background: #34343a; border-radius: 2
 QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
 QSlider::handle:horizontal {{ background: #e6e6ea; width: 12px; height: 12px; margin: -4px 0; border-radius: 6px; }}
 QSlider::handle:horizontal:hover {{ background: #ffffff; }}
+QSlider::groove:vertical {{ width: 4px; background: #34343a; border-radius: 2px; }}
+QSlider::add-page:vertical {{ background: {ACCENT}; border-radius: 2px; }}
+QSlider::handle:vertical {{ background: #e6e6ea; width: 14px; height: 14px; margin: 0 -5px; border-radius: 7px; }}
+QSlider::handle:vertical:hover {{ background: #ffffff; }}
+QSlider::handle:vertical:focus {{ background: #ffffff; border: 2px solid {ACCENT}; }}
 QSlider::handle:horizontal:focus {{ background: #ffffff; border: 2px solid {ACCENT}; width: 14px; height: 14px; margin: -7px 0; border-radius: 9px; }}
 QGroupBox {{ border: 1px solid {BORDER}; border-radius: 6px; margin-top: 14px; padding: 8px 6px 6px 6px; }}
 QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color: {TEXT_DIM}; }}
@@ -246,9 +252,11 @@ QTabBar#pageTabs::tab:hover {{ color: {TEXT}; background: {PANEL}; }}
 QTabBar#pageTabs::tab:selected {{ color: {TEXT}; border-bottom: 2px solid {ACCENT}; }}
 QWidget#browserSide {{ background: {PANEL}; border-right: 1px solid {BORDER}; }}
 QTreeWidget#browserTree {{ background: transparent; border: none; outline: none; show-decoration-selected: 0; }}
-QTreeWidget#browserTree::item {{ padding: 4px 2px; border-radius: 4px; }}
-QTreeWidget#browserTree::item:hover {{ background: {PANEL_2}; }}
-QTreeWidget#browserTree::item:selected {{ background: #3a2a22; color: {ACCENT}; }}
+QTreeWidget#eqTree {{ background: #111113; border: 1px solid {BORDER}; border-radius: 4px; outline: none; show-decoration-selected: 0; }}
+QTreeWidget#browserTree::item, QTreeWidget#eqTree::item {{ padding: 4px 2px; border-radius: 4px; }}
+QTreeWidget#eqTree::item {{ border-radius: 0; }}
+QTreeWidget#browserTree::item:hover, QTreeWidget#eqTree::item:hover {{ background: {PANEL_2}; }}
+QTreeWidget#browserTree::item:selected, QTreeWidget#eqTree::item:selected {{ background: #3a2a22; color: {ACCENT}; }}
 QListView#browserGrid {{ background: {BG}; border: none; outline: none; }}
 QLabel#browserTitle {{ font-size: 17px; font-weight: 600; }}
 QLabel#welcomeTitle {{ font-size: 24px; font-weight: 600; padding-top: 10px; }}
@@ -311,8 +319,8 @@ QSlider::handle:horizontal {{ background: #ffffff; width: 16px; height: 16px; ma
 QCheckBox::indicator, QRadioButton::indicator {{ border: 2px solid #ffffff; background: #000000; width: 16px; height: 16px; }}
 QCheckBox::indicator:checked {{ background: {ACCENT}; border: 2px solid {ACCENT}; }}
 QScrollBar::handle {{ background: #ffffff; }}
-QListWidget, QTreeWidget#browserTree {{ background: #000000; }}
-QListWidget::item:selected, QTreeWidget#browserTree::item:selected {{ background: #000000; color: {ACCENT}; border: 2px solid {ACCENT}; }}
+QListWidget, QTreeWidget#browserTree, QTreeWidget#eqTree {{ background: #000000; }}
+QListWidget::item:selected, QTreeWidget#browserTree::item:selected, QTreeWidget#eqTree::item:selected {{ background: #000000; color: {ACCENT}; border: 2px solid {ACCENT}; }}
 QTabBar#pageTabs::tab:selected {{ color: {ACCENT}; border-bottom: 3px solid {ACCENT}; }}
 QGroupBox, QFrame[panel="true"] {{ border: 2px solid #ffffff; }}
 QFrame#upNext, QFrame#tracksPanel {{ background: #000000; border: 2px solid #ffffff; }}

@@ -16,8 +16,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QStackedWidget, QStyle, QStyledItemDelegate, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
-from . import access, appicon, media, scanner, theme
+from . import access, appicon, media, scanner, sources, theme
 from .library import Details, Library, Previews, Video, is_under, norm
+from .lists import Lists
 from .movie import spoken_time
 from .playqueue import PlayQueue
 from .positions import Positions
@@ -28,7 +29,8 @@ TEXT_H = 48
 PAD = 8
 ROLE_VIDEO = Qt.UserRole
 KEY_ALL, KEY_CONTINUE, KEY_QUEUE, KEY_RECENT = "*all", "*continue", "*queue", "*recent"
-IN_ORDER = (KEY_CONTINUE, KEY_QUEUE, KEY_RECENT)  # lists with an order of their own
+KEY_FAV, KEY_LATER = "*favourites", "*later"
+IN_ORDER = (KEY_CONTINUE, KEY_QUEUE, KEY_RECENT, KEY_FAV, KEY_LATER)  # lists with an order of their own
 
 
 def natural_key(s: str):
@@ -66,6 +68,7 @@ class VideoModel(QAbstractListModel):
         self.index_of: dict[str, int] = {}
         self.failed: set[str] = set()
         self.positions: Positions | None = None
+        self.lists: Lists | None = None
         self._thumbs: OrderedDict[str, QPixmap] = OrderedDict()
 
     def set_rows(self, rows: list[Video]):
@@ -88,9 +91,10 @@ class VideoModel(QAbstractListModel):
         if role == Qt.AccessibleTextRole:
             where = self.positions.get(v.path) if self.positions is not None else None
             seen = "" if where is None else ", watched" if where.done else ", partly watched"
-            return f"{v.name}{', ' + spoken_time(v.duration) if v.duration > 0 else ''}{seen}"
+            fav = ", favourite" if self.lists is not None and self.lists.has("favourites", v.path) else ""
+            return f"{v.name}{', ' + spoken_time(v.duration) if v.duration > 0 else ''}{seen}{fav}"
         if role == Qt.ToolTipRole:
-            bits = [size_text(v.size)]
+            bits = [size_text(v.size)] if v.size else []
             if v.width:
                 bits.insert(0, f"{v.width}×{v.height}")
             if v.duration > 0:
@@ -149,6 +153,11 @@ class VideoDelegate(QStyledItemDelegate):
         r = cls.picture_rect(cell)
         return QRectF(r.right() - 33, r.top() + 6, 28, 28)
 
+    @classmethod
+    def star_rect(cls, cell: QRect) -> QRectF:
+        r = cls.picture_rect(cell)
+        return QRectF(r.left() + 6, r.top() + 6, 28, 28)
+
     def sizeHint(self, opt, idx):
         return self.view.gridSize()
 
@@ -187,6 +196,7 @@ class VideoDelegate(QStyledItemDelegate):
             p.setPen(QColor("#4c4c54"))
             p.setFont(self._glyph_font)
             cloud, bad = v.cloud, key in self.view.videos.failed
+            cloud = cloud or not sources.is_file(v.path)
             p.drawText(pic, Qt.AlignCenter, theme.ICONS["cloud" if cloud else "broken" if bad else "video"]
                        if theme.icon_families() else "▶")
         if preview is not None:
@@ -199,6 +209,24 @@ class VideoDelegate(QStyledItemDelegate):
         queued = v.path in self.view.queue
         if where is not None and preview is None:
             self._watched(p, pic, path, where, 34 if queued or hover else 0)
+        fav = self.view.lists.has("favourites", v.path)
+        if fav or hover:
+            s = self.star_rect(cell)
+            hot_s = hover and s.contains(QPointF(self.view.viewport().mapFromGlobal(self.view.cursor().pos())))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 255, 255, 225) if hot_s else QColor(0, 0, 0, 175))
+            p.drawEllipse(s)
+            p.setPen(QColor("#141414") if hot_s and not fav else QColor(theme.ACCENT if fav else "#ffffff"))
+            p.setFont(self._queue_font)
+            p.drawText(s, Qt.AlignCenter, theme.ICONS["star_on" if fav else "star"] if theme.icon_families() else "★" if fav else "☆")
+        if self.view.lists.has("later", v.path):
+            s = self.star_rect(cell).translated(34 if fav or hover else 0, 0)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(0, 0, 0, 175))
+            p.drawEllipse(s)
+            p.setPen(QColor(theme.ACCENT))
+            p.setFont(self._queue_font)
+            p.drawText(s, Qt.AlignCenter, theme.ICONS["later"] if theme.icon_families() else "◷")
         if queued or hover:
             q = self.queue_rect(cell)
             hot_q = hover and q.contains(QPointF(self.view.viewport().mapFromGlobal(self.view.cursor().pos())))
@@ -227,10 +255,10 @@ class VideoDelegate(QStyledItemDelegate):
         x, w, y = pic.left() + 2, pic.width() - 4, pic.bottom() + 7
         p.setFont(self._name_font)
         p.setPen(QColor(theme.TEXT))
-        name = os.path.splitext(v.name)[0]
+        name = v.label
         p.drawText(QRect(x, y, w, 19), Qt.AlignLeft | Qt.AlignVCenter | Qt.TextSingleLine,
                    QFontMetrics(self._name_font).elidedText(name, Qt.ElideRight, w))
-        bits = [t for t in (quality_text(v.width, v.height), size_text(v.size), os.path.basename(v.folder)) if t]
+        bits = [t for t in (quality_text(v.width, v.height), size_text(v.size) if v.size else "", sources.place(v.path)) if t]
         p.setFont(self._dim_font)
         p.setPen(QColor(theme.TEXT_DIM))
         p.drawText(QRect(x, y + 19, w, 18), Qt.AlignLeft | Qt.AlignVCenter | Qt.TextSingleLine,
@@ -282,10 +310,11 @@ class VideoGrid(QListView):
     previewWanted = Signal(object)   # the Video under the pointer
     previewEnded = Signal()
 
-    def __init__(self, positions: Positions, queue: PlayQueue, parent=None):
+    def __init__(self, positions: Positions, queue: PlayQueue, lists: Lists, parent=None):
         super().__init__(parent)
         self.positions = positions
         self.queue = queue
+        self.lists = lists
         self.preview_key = ""                  # the card under the pointer
         self.preview: dict[int, QPixmap] = {}  # its frames so far
         self.preview_times: list[float] = []
@@ -295,6 +324,7 @@ class VideoGrid(QListView):
         self._cycle = QTimer(self, interval=750, timeout=self._next_frame)
         self.videos = VideoModel(self)
         self.videos.positions = positions
+        self.videos.lists = lists
         self.setModel(self.videos)
         self.target = 240
         self.setViewMode(QListView.IconMode)
@@ -438,13 +468,18 @@ class VideoGrid(QListView):
         if v is not None:
             self.playRequested.emit(v.path)
 
+    def _on_star_button(self, e) -> bool:
+        idx = self.indexAt(e.position().toPoint())
+        return (e.button() == Qt.LeftButton and idx.isValid()
+                and VideoDelegate.star_rect(self.visualRect(idx)).contains(e.position()))
+
     def _on_queue_button(self, e) -> bool:
         idx = self.indexAt(e.position().toPoint())
         return (e.button() == Qt.LeftButton and idx.isValid()
                 and VideoDelegate.queue_rect(self.visualRect(idx)).contains(e.position()))
 
     def mousePressEvent(self, e):
-        if self._on_queue_button(e):  # leaves the selection alone
+        if self._on_queue_button(e) or self._on_star_button(e):  # leaves the selection alone
             e.accept()
             return
         super().mousePressEvent(e)
@@ -454,6 +489,9 @@ class VideoGrid(QListView):
         if self._on_queue_button(e):
             self.queueToggled.emit(idx.data(ROLE_VIDEO).path)
             self.update(idx)
+            return
+        if self._on_star_button(e):
+            self.lists.toggle("favourites", idx.data(ROLE_VIDEO).path)
             return
         hit = (e.button() == Qt.LeftButton and idx.isValid() and not e.modifiers()
                and VideoDelegate.play_rect(self.visualRect(idx)).contains(e.position()))
@@ -465,7 +503,7 @@ class VideoGrid(QListView):
         idx = self.indexAt(e.position().toPoint())
         if idx.isValid() and VideoDelegate.play_rect(self.visualRect(idx)).contains(e.position()):
             return  # the first click already plays it
-        if self._on_queue_button(e):
+        if self._on_queue_button(e) or self._on_star_button(e):
             return
         super().mouseDoubleClickEvent(e)
 
@@ -552,11 +590,12 @@ class MediaBrowser(QWidget):
     editRequested = Signal(str)        # a video for the editor's media pool
     openFileRequested = Signal()       # the file dialog
 
-    def __init__(self, qs, positions: Positions, queue: PlayQueue, parent=None):
+    def __init__(self, qs, positions: Positions, queue: PlayQueue, lists: Lists, parent=None):
         super().__init__(parent)
         self.qs = qs
         self.positions = positions
         self.queue = queue
+        self.lists = lists
         self.library = Library(qs, self)
         self.details = Details(self)
         self.previews = Previews(self)
@@ -635,7 +674,7 @@ class MediaBrowser(QWidget):
             bar.addWidget(w)
         bar.addSpacing(8)
         ml.addLayout(bar)
-        self.grid = VideoGrid(positions, queue)
+        self.grid = VideoGrid(positions, queue, lists)
         self.grid.setObjectName("browserGrid")
         self.grid.setAccessibleName("Videos")
         self.empty = QLabel()
@@ -700,6 +739,7 @@ class MediaBrowser(QWidget):
         self.btn_queue.clicked.connect(lambda: self.playQueueRequested.emit([]))
         self.btn_movie.toggled.connect(self.movieToggled)
         queue.changed.connect(self._on_queue)
+        lists.changed.connect(self._on_lists)
         self.grid.previewWanted.connect(self.previews.want)
         self.grid.previewEnded.connect(self.previews.cancel)
         self.previews.frame.connect(self.grid.add_frame)
@@ -854,6 +894,11 @@ class MediaBrowser(QWidget):
             bits = [f"{new:,} new" if new else "", f"{removed:,} no longer there" if removed else ""]
             win.statusBar().showMessage("Videos: " + ", ".join(b for b in bits if b), 6000)
 
+    def _forget_recent(self, path: str):
+        rec = self.qs.value("recent", []) or []
+        self.qs.setValue("recent", [p for p in ([rec] if isinstance(rec, str) else rec) if p != path])
+        self._fill(True)
+
     def _recent(self) -> list[Video]:
         rec = self.qs.value("recent", []) or []
         return self._from_paths([rec] if isinstance(rec, str) else rec)
@@ -862,6 +907,8 @@ class MediaBrowser(QWidget):
         out = []
         for path in files:
             v = self.library.videos.get(norm(path))
+            if v is None and (not sources.is_file(path) or sources.on_network(path)):
+                v = Video(path, 0, 0, 0, duration=0.0)  # nothing to ask, or too slow to
             if v is None:
                 try:
                     st = os.stat(path)
@@ -878,13 +925,15 @@ class MediaBrowser(QWidget):
             rows = self._from_paths(self.positions.unfinished()[:200])
         elif self._key == KEY_QUEUE:
             rows = self._from_paths(self.queue.items)
+        elif self._key in (KEY_FAV, KEY_LATER):
+            rows = self._from_paths(self.lists.paths("favourites" if self._key == KEY_FAV else "later"))
         else:
             rows = self.library.available()
             if self._key != KEY_ALL:
                 rows = [v for v in rows if is_under(norm(v.path), self._key)]
         words = self.search.text().lower().split()
         if words:
-            rows = [v for v in rows if all(w in v.path.lower() for w in words)]
+            rows = [v for v in rows if all(w in v.path.lower() or w in v.label.lower() for w in words)]
         if self._key not in IN_ORDER:
             kind = self.sort.currentData()
             if kind == "name":
@@ -899,7 +948,7 @@ class MediaBrowser(QWidget):
         self.grid.set_videos(rows, keep_place)
         self.sort.setEnabled(self._key not in IN_ORDER)
         title = {KEY_ALL: "All videos", KEY_CONTINUE: "Continue watching", KEY_QUEUE: "Queue",
-                 KEY_RECENT: "Recently played"}.get(self._key)
+                 KEY_RECENT: "Recently played", KEY_FAV: "Favourites", KEY_LATER: "Watch list"}.get(self._key)
         if title is None:
             it = self.tree.currentItem()
             title = it.text(0) if it else "Videos"
@@ -921,6 +970,10 @@ class MediaBrowser(QWidget):
             text = "Videos you stop partway appear here"
         elif self._key == KEY_QUEUE:
             text = "Nothing queued yet. Point at a video and press + to add it."
+        elif self._key == KEY_FAV:
+            text = "Point at a video and press the star to keep it here."
+        elif self._key == KEY_LATER:
+            text = "Videos to watch another time: right-click a video, or Ctrl+Shift+W.\nThey leave the list once you've watched them."
         elif not self.library.ready or self.library.scanning:
             text = "Looking for videos…"
         else:
@@ -979,6 +1032,8 @@ class MediaBrowser(QWidget):
         add(None, KEY_CONTINUE, "Continue watching", 0)
         add(None, KEY_QUEUE, "Queue", len(self.queue))
         self._count_unfinished()
+        add(None, KEY_FAV, "Favourites", self.lists.count("favourites"))
+        add(None, KEY_LATER, "Watch list", self.lists.count("later"))
         add(None, KEY_RECENT, "Recently played", 0)
 
         def walk(parent, node, depth):
@@ -1025,6 +1080,29 @@ class MediaBrowser(QWidget):
             else:
                 self.grid.viewport().update()
 
+    def _on_lists(self):
+        for i, key, kind in ((3, KEY_FAV, "favourites"), (4, KEY_LATER, "later")):
+            it = self.tree.topLevelItem(i)
+            if it is not None and it.data(0, Qt.UserRole) == key:
+                n = self.lists.count(kind)
+                it.setText(1, f"{n:,}" if n else "")
+        if self._active:
+            if self._key in (KEY_FAV, KEY_LATER):
+                self._fill(True)
+            else:
+                self.grid.viewport().update()
+
+    def toggle_list(self, kind: str):
+        """For the selected videos: all onto the list, or off it when they're all on it."""
+        chosen = [v.path for v in self.grid.selected_videos()]
+        cur = self.grid.currentIndex().data(ROLE_VIDEO) if self.grid.currentIndex().isValid() else None
+        chosen = chosen or ([cur.path] if cur is not None else [])
+        if chosen:
+            on = not all(self.lists.has(kind, p) for p in chosen)
+            self.lists.set(kind, chosen, on)
+            where = {"favourites": "favourites", "later": "the watch list"}[kind]
+            access.announce(self, f"{'Added to' if on else 'Removed from'} {where}")
+
     def _toggle_queued(self, path: str):
         if path in self.queue:
             self.queue.remove([path])
@@ -1066,12 +1144,12 @@ class MediaBrowser(QWidget):
         want = []
         for v in self.grid.visible_videos():
             key = norm(v.path)
-            if v.cloud or key in model.failed or (v.duration >= 0 and model.thumb(key) is not None):
+            if v.cloud or not sources.is_file(v.path) or (v.size == 0 and v.mtime == 0) or key in model.failed or (v.duration >= 0 and model.thumb(key) is not None):
                 continue
             want.append(v)
         lengths = []
         if self.sort.currentData() == "longest" and self._key not in IN_ORDER:
-            lengths = [v for v in model.rows if v.duration < 0 and not v.cloud]
+            lengths = [v for v in model.rows if v.duration < 0 and not v.cloud and sources.is_file(v.path)]
         self.details.want(want, lengths)
 
     def _on_details(self, key, dur, w, h, img):
@@ -1094,11 +1172,14 @@ class MediaBrowser(QWidget):
     def _mark(self, path: str, watched: bool):
         self.positions.mark(path, watched)
         self.positions.save()
+        if watched:
+            self.lists.finished(path)
         self.positions_changed()
 
     def _play(self, path: str, restart: bool = False):
-        if not os.path.exists(path):
-            QMessageBox.information(self, "EG Player", f"This video isn't there any more:\n{path}")
+        if not sources.exists(path):
+            QMessageBox.information(self, "EG Player", "This disc isn't there." if sources.is_disc(path) else
+                                    f"This video isn't there any more:\n{path}")
             self.library.forget(path)
             return
         (self.restartRequested if restart else self.openRequested).emit(path)
@@ -1115,6 +1196,10 @@ class MediaBrowser(QWidget):
         if len(chosen) > 1 and v.path in chosen:
             m.addAction(f"Play these {len(chosen)} in a row", lambda: self.playQueueRequested.emit(chosen))
             m.addAction(f"Add these {len(chosen)} to the queue", lambda: self.queueRequested.emit(chosen, False))
+            m.addSeparator()
+            for kind, where_ in (("favourites", "favourites"), ("later", "the watch list")):
+                on = all(self.lists.has(kind, x) for x in chosen)
+                m.addAction(f"{'Remove from' if on else 'Add to'} {where_}", lambda k=kind, o=on: self.lists.set(k, chosen, not o))
             m.addSeparator()
             m.addAction("Mark as watched", lambda: [self._mark(x, True) for x in chosen])
             m.addAction("Mark as not watched", lambda: [self._mark(x, False) for x in chosen])
@@ -1134,11 +1219,22 @@ class MediaBrowser(QWidget):
         else:
             m.addAction("Add to the queue", lambda: self.queueRequested.emit([v.path], False))
         m.addSeparator()
+        for kind, where_ in (("favourites", "favourites"), ("later", "the watch list")):
+            on = self.lists.has(kind, v.path)
+            m.addAction(f"{'Remove from' if on else 'Add to'} {where_}", lambda k=kind, o=on: self.lists.set(k, [v.path], not o))
+        m.addSeparator()
         if where is None or not where.done:
             m.addAction("Mark as watched", lambda: self._mark(v.path, True))
         else:
             m.addAction("Mark as not watched", lambda: self._mark(v.path, False))
         m.addSeparator()
+        if not sources.is_file(v.path):
+            if sources.is_link(v.path):
+                m.addAction("Copy link", lambda: QGuiApplication.clipboard().setText(v.path))
+            if self._key == KEY_RECENT:
+                m.addAction("Remove from this list", lambda: self._forget_recent(v.path))
+            m.exec(self.grid.viewport().mapToGlobal(pos))
+            return
         m.addAction("Add to the editor", lambda: self.editRequested.emit(v.path))
         m.addSeparator()
         m.addAction("Show in File Explorer", lambda: subprocess.Popen(f'explorer /select,"{os.path.normpath(v.path)}"'))

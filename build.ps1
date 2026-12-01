@@ -48,6 +48,21 @@ try {
     Copy-Item "$root\build\EGThumbs-$version.dll" "$out\shell" -Force
     Copy-Item "$root\assets" "$out" -Recurse -Force
     Copy-Item "$root\README.md", "$root\LICENSE" "$out" -Force
+    # the licences of everything that's inside
+    $site = "$root\.venv\Lib\site-packages"
+    New-Item -ItemType Directory -Force "$out\licenses" | Out-Null
+    Copy-Item "$root\tools\licenses\*" "$out\licenses" -Force
+    $pyhome = & $py -c "import sys; print(sys.base_prefix)"
+    $texts = @{ "python.txt" = "$pyhome\LICENSE.txt"; "mingw-w64.txt" = "$site\ziglang\lib\libc\mingw\COPYING"
+                "python-mpv-GPL.txt" = "$site\python_mpv-*.dist-info\licenses\LICENSE.GPL"
+                "python-mpv-LGPL.txt" = "$site\python_mpv-*.dist-info\licenses\LICENSE.LGPL"
+                "pyinstaller.txt" = "$site\pyinstaller-*.dist-info\licenses\COPYING.txt" }
+    foreach ($t in $texts.GetEnumerator()) {
+        $src = Get-Item $t.Value -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $src) { throw "licence text missing: $($t.Value)" }
+        Copy-Item $src.FullName "$out\licenses\$($t.Key)" -Force
+    }
+    Copy-Item "$root\LICENSE" "$out\LICENSE.txt" -Force
     $size = (Get-ChildItem -Recurse $out | Measure-Object Length -Sum).Sum / 1MB
     Write-Host ("Built EG Player {0}: {1}\EGPlayer.exe  ({2:N0} MB folder)" -f $version, $out, $size)
 } finally {

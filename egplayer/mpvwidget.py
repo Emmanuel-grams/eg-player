@@ -12,6 +12,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, 
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QApplication, QWidget
 
+from . import sources
 from .flash import FlashGuard
 from .glow import Glow
 
@@ -77,6 +78,7 @@ class MpvWidget(QOpenGLWidget):
     tracksChanged = Signal()
     audioChanged = Signal()
     subText = Signal(str)
+    buffering = Signal(int)       # a link's video isn't here yet: percent; -1 when it goes on
     pausedOutside = Signal(bool)  # mpv paused or went on without being asked
     seekFinished = Signal()
     viewChanged = Signal()
@@ -123,6 +125,7 @@ class MpvWidget(QOpenGLWidget):
             image_display_duration="inf",
             sub_auto="fuzzy",
             reset_on_next_file="sub-delay,audio-delay",
+            ytdl="no",  # links are played as they are; no other program is started for them
         )
         for k, v in QUALITY[self.quality].items():
             opts[k.replace("-", "_")] = v
@@ -144,6 +147,7 @@ class MpvWidget(QOpenGLWidget):
         self.voparams: dict = {}
         self.hwdec_current = ""
 
+        self._waiting = False
         self.filled = False  # the film covers the whole window (panscan)
         self._glow = None
         self._glow_strength = 0.0
@@ -184,7 +188,7 @@ class MpvWidget(QOpenGLWidget):
         for name in ("time-pos", "duration", "pause", "speed", "volume", "mute", "eof-reached",
                      "video-params", "video-out-params", "container-fps", "estimated-vf-fps",
                      "path", "hwdec-current", "sid", "sub-visibility",
-                     "audio-params", "sub-text"):
+                     "audio-params", "sub-text", "paused-for-cache", "cache-buffering-state"):
             self.m.observe_property(name, self._observer)
         self.m.register_event_callback(self._mpv_event)
 
@@ -260,6 +264,13 @@ class MpvWidget(QOpenGLWidget):
                 self.path = value
         elif name == "hwdec-current":
             self.hwdec_current = value or ""
+        elif name == "paused-for-cache":
+            if bool(value) != self._waiting:
+                self._waiting = bool(value)
+                self.buffering.emit(0 if self._waiting else -1)
+        elif name == "cache-buffering-state":
+            if self._waiting:
+                self.buffering.emit(int(value or 0))
             self.videoParamsChanged.emit()
         elif name in ("sid", "sub-visibility"):
             self.tracksChanged.emit()
@@ -427,14 +438,14 @@ class MpvWidget(QOpenGLWidget):
         self.fps = 0.0
         self._frame = None
         self.last_error = ""
-        opts = {}
+        url, opts = sources.target(path)
         if start is not None and start > 0:
             opts["start"] = f"{start:.6f}"
         if pause is not None:
             opts["pause"] = "yes" if pause else "no"
             self.want_paused = pause
         try:
-            self.m.loadfile(path, "replace", **opts)
+            self.m.loadfile(url, "replace", **opts)
         except Exception as e:
             self.last_error = str(e)
             return False
@@ -834,7 +845,7 @@ class MpvWidget(QOpenGLWidget):
             e.acceptProposedAction()
 
     def dropEvent(self, e):
-        files = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+        files = sources.dropped(e.mimeData())
         if files:
             self.filesDropped.emit(files)
             e.acceptProposedAction()

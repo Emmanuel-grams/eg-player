@@ -9,6 +9,11 @@ if "--scan-worker" in sys.argv[1:2]:  # the media browser's scanner process (egp
 
     sys.exit(worker_main())
 
+if "--disc-check" in sys.argv[1:2] and len(sys.argv) == 4:  # tries a disc in a process of its own (egplayer/discs.py)
+    from egplayer.discs import check_main
+
+    sys.exit(check_main(sys.argv[2], sys.argv[3]))
+
 from egplayer.app import main  # noqa: E402
 
 sys.exit(main())

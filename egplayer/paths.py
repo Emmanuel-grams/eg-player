@@ -107,7 +107,9 @@ def is_media_file(path: str | os.PathLike) -> bool:
     return ext in VIDEO_EXTS or ext in AUDIO_EXTS
 
 
-def media_file_filter() -> str:
+def media_file_filter(lists: bool = False) -> str:
     vids = " ".join(f"*.{e}" for e in sorted(VIDEO_EXTS))
     auds = " ".join(f"*.{e}" for e in sorted(AUDIO_EXTS))
-    return f"Video files ({vids});;Audio files ({auds});;All files (*.*)"
+    more = "*.m3u8 *.m3u *.pls *.xspf"
+    first = f"Videos, playlists and disc images ({vids} {more} *.iso);;" if lists else ""
+    return f"{first}Video files ({vids});;Audio files ({auds});;" + (f"Playlists ({more});;" if lists else "") + "All files (*.*)"

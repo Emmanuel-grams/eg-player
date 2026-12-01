@@ -13,6 +13,8 @@ KEEP = 2000
 
 
 def norm(path: str) -> str:
+    if "://" in path or path.startswith("disc:"):
+        return path  # a link or a disc (sources.py)
     return os.path.normcase(os.path.abspath(path))
 
 

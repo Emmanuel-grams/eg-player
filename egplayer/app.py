@@ -16,7 +16,7 @@ from PySide6.QtCore import QCoreApplication, QSettings, Qt, QTimer  # noqa: E402
 from PySide6.QtGui import QSurfaceFormat  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
-from . import access, appicon, theme  # noqa: E402
+from . import access, appicon, sources, theme  # noqa: E402
 
 
 _told: set[tuple] = set()
@@ -86,7 +86,7 @@ def main() -> int:
 
     from .mainwindow import MainWindow
 
-    files = [os.path.abspath(a) for a in sys.argv[1:] if not a.startswith("-")]
+    files = [sources.clean_link(a) if sources.is_link(a) else os.path.abspath(a) for a in sys.argv[1:] if not a.startswith("-")]
     w = MainWindow(files)
     w.show()
     if "--make-default" in sys.argv[1:]:  # the installer's "Make EG Player the default" checkbox

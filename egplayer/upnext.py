@@ -7,7 +7,7 @@ from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QFontMetrics, QPixmap
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
-from . import access
+from . import access, sources
 
 SECONDS = {"normal": 8, "long": 25, "wait": 0}  # "wait": until Play now is pressed
 
@@ -71,7 +71,7 @@ class UpNext(QFrame):
         self.picture.setVisible(not pm.isNull())
         if not pm.isNull():
             self.picture.setPixmap(pm.scaled(self.picture.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        name = os.path.splitext(os.path.basename(path))[0]
+        name = sources.title(path)
         self.name.setText(QFontMetrics(self.name.font()).elidedText(name, Qt.ElideMiddle, 246))
         self.name.setToolTip(path)
         self._show_count()

@@ -45,6 +45,13 @@ def outside_row(screen: QRect, others: list[QRect]) -> QMargins:
     return QMargins(0, 0, 0, 1)
 
 
+def set_topmost(hwnd: int, on: bool) -> None:
+    """Above the other windows, without making it the active one."""
+    u = ctypes.windll.user32
+    if bool(u.GetWindowLongW(wintypes.HWND(hwnd), -20) & 8) != on:
+        u.SetWindowPos(wintypes.HWND(hwnd), wintypes.HWND(-1 if on else -2), 0, 0, 0, 0, 0x0013)  # no size, no move, no activate
+
+
 class Mini:
     """A small window without a frame that stays above the others."""
 

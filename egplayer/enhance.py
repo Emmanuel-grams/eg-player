@@ -11,6 +11,7 @@ from collections import Counter
 from PySide6.QtCore import QObject, QSettings, QTimer, Signal
 
 from . import access, media, paths
+from .equalizer import Equalizer
 
 DEFAULTS: dict[str, object] = {
     # sound
@@ -166,14 +167,19 @@ class Applier(QObject):
 
     motionGaveUp = Signal()
 
-    def __init__(self, viewer, e: Enhance, a: access.Access, parent=None):
+    def __init__(self, viewer, e: Enhance, a: access.Access, eq: Equalizer, parent=None):
         super().__init__(parent)
         self.v = viewer
         self.e = e
         self.a = a
+        self.eq = eq
+        self.eq_wanted = True          # not in the editor
         self.active = False
         self.crop = ""                 # black bars found in this video
         self._af: str | None = None
+        self._af_shape = None          # the same without the equalizer's numbers
+        self._eq_runs = False
+        self._af_timer = QTimer(self, singleShot=True, interval=600, timeout=lambda: self._set_af(self._af or ""))
         self._shaders: list[str] | None = None
         self._motion = "off"
         self._hz = 0.0
@@ -204,7 +210,7 @@ class Applier(QObject):
         e, v = self.e, self.v
         self.apply_sound()
         v.set_equalizer(*self.equalizer())
-        on = active and e["deband"] != "off"
+        on = active and e["deband"] in DEBAND
         v.set_prop("deband", "yes" if on else "no")
         if on:
             it, th, rg, gr = DEBAND[e["deband"]]
@@ -227,14 +233,33 @@ class Applier(QObject):
 
     def apply_sound(self):
         v = self.v
-        n = int((v.prop("audio-params") or {}).get("channel-count") or 2)
+        params = v.prop("audio-params") or {}
+        n, rate = int(params.get("channel-count") or 2), int(params.get("samplerate") or 48000)
         film = audio_filter(self.e, n) if self.active else ""
         own = [] if self.e["passthrough"] else access.audio_filter(self.a, n)
-        af = ",".join(([film] if film else []) + own)
-        if af != self._af:
-            self._af = af
-            if not v.set_prop("af", f"lavfi=[{af}]" if af else "") and af:
-                v.set_prop("af", "")
+        eq = self.eq.on and self.eq_wanted and not self.e["passthrough"]
+        parts = [f"lavfi=[{film}]"] if film else []
+        if eq and self.eq.active:
+            parts.append(f"@egeq:lavfi=[{self.eq.graph(rate)}]")
+        if own:
+            parts.append(f"lavfi=[{','.join(own)}]")
+        af, shape = ",".join(parts), (film, eq, rate, tuple(own))
+        if af == self._af:
+            return
+        self._af = af
+        if eq and shape == self._af_shape and self._eq_runs:  # only a band moved: changed in place, so the sound doesn't stutter
+            for command, value, target in self.eq.live():
+                v.cmd("af-command", "egeq", command, value, target)
+            self._af_timer.start()          # and for good, as a seek starts the filters anew
+        else:
+            self._af_shape = shape
+            self._set_af(af)
+
+    def _set_af(self, af: str):
+        self._af_timer.stop()
+        self._eq_runs = "@egeq" in af
+        if not self.v.set_prop("af", af) and af:
+            self.v.set_prop("af", "")
 
     # ---- smoother motion, with a watchdog
     def _apply_motion(self, mode: str):

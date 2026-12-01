@@ -15,6 +15,7 @@ SLEEP = ((0, "Off"), (15, "15"), (30, "30"), (45, "45"), (60, "60 min"), (-1, "E
 class EnhancePanel(SlidePanel, Form):
     sleepChosen = Signal(int)
     accessRequested = Signal(str)  # which page
+    equalizerRequested = Signal()
 
     def __init__(self, e: Enhance, a: access.Access, viewer):
         super().__init__(viewer, "enhancePanel", 420)
@@ -70,6 +71,12 @@ class EnhancePanel(SlidePanel, Form):
         self._choice("night", ("off", "Off"), ("light", "Light"), ("strong", "Strong"))
         self._title("Clearer voices", "Lifts speech over music and effects.")
         self._choice("voices", ("off", "Off"), ("on", "Clear"), ("more", "Clearer"))
+        self._title("Equalizer", "Ten bands, with presets. In the normal player too.")
+        b = QPushButton("Open the equalizer…")
+        b.setAutoDefault(False)
+        b.setFocusPolicy(Qt.NoFocus)
+        b.clicked.connect(self.equalizerRequested)
+        self._box.addWidget(b)
         self._title("Headphones")
         self._check("headphones", "Softer stereo for headphones", "Lets a little of each side reach the other ear, as with loudspeakers.")
         self._title("Output")

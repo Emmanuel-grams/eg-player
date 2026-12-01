@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import QObject, QSettings, QTimer, Signal
 from PySide6.QtGui import QImage, QPainter
 
-from . import defaultapp, media, paths, scanner
+from . import defaultapp, media, paths, scanner, sources
 from .positions import norm
 
 THUMB_WIDTH = 384
@@ -37,11 +37,15 @@ class Video:
 
     @property
     def name(self) -> str:
-        return os.path.basename(self.path)
+        return sources.full_name(self.path)
+
+    @property
+    def label(self) -> str:
+        return sources.title(self.path)
 
     @property
     def folder(self) -> str:
-        return os.path.dirname(self.path)
+        return os.path.dirname(self.path) if sources.is_file(self.path) else sources.place(self.path)
 
 
 class Library(QObject):

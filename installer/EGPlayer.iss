@@ -87,6 +87,7 @@ Type: files; Name: "{localappdata}\EGPlayer\library.json"
 ; where videos were stopped, and the downloaded speech models (captions that were made stay)
 Type: files; Name: "{localappdata}\EGPlayer\positions.json"
 Type: files; Name: "{localappdata}\EGPlayer\queue.json"
+Type: files; Name: "{localappdata}\EGPlayer\lists.json"
 Type: files; Name: "{localappdata}\EGPlayer\segments.json"
 Type: filesandordirs; Name: "{localappdata}\EGPlayer\models"
 Type: filesandordirs; Name: "{app}\shell"

@@ -13,7 +13,7 @@ from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetricsF, QLinearG
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QPushButton, QSlider, QVBoxLayout, QWidget)
 
-from . import access, media, theme
+from . import access, media, sources, theme
 
 REST_AFTER = 6.0         # paused this long: the title screen
 STEPS = 120              # preview pictures along the seek bar
@@ -929,7 +929,7 @@ class MovieControls(QWidget):
             e.acceptProposedAction()
 
     def dropEvent(self, e):
-        self.filesDropped.emit([x.toLocalFile() for x in e.mimeData().urls() if x.isLocalFile()])
+        self.filesDropped.emit(sources.dropped(e.mimeData()))
         e.acceptProposedAction()
 
 

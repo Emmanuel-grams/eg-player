@@ -21,6 +21,8 @@ percentage, pixel-level detail viewing and a small DaVinci Resolve-style editor.
 - **Movie mode** (`T`): full screen with nothing but the film. Controls fade in over the picture when the mouse moves
   and leave again by themselves.
 - **Video queue:** line up videos in the media browser or the player; they play back to back.
+- **Favourites and a watch list**, playlist files (M3U, PLS, XSPF), web links, DVDs and Blu-rays without copy protection.
+- **Equalizer** (`Shift+E`) with ten bands and 622 presets, always on top, settings backup.
 - **Enhancements** (`E`): night mode, clearer voices, picture looks, smooth gradients, ambient glow, skipping intros and
   credits, a sleep timer, a mini player and more. All of it off until you choose it.
 - **Accessibility** (`Ctrl+U`): larger text and buttons, high contrast, caption styles, colour vision filters, mono
@@ -171,11 +173,13 @@ It opens whenever EG Player starts without a video; the **Media browser** and **
 
 - Pointing at a thumbnail for a moment previews the video: 4 to 12 frames spread over its length, one mark for each
   along the bottom. Moving the pointer along the picture picks the frame. Previews are kept, so the next one is instant.
+- The **star** on a thumbnail (`Ctrl+Shift+F`) keeps a video under *Favourites*. *Add to the watch list* (right-click or
+  `Ctrl+Shift+W`) puts it under *Watch list*, which it leaves once you've watched it.
 - A line along the bottom of a thumbnail shows how far you watched, a tick that you finished. Right-click to play
   from the beginning or to mark a video as watched.
 
-The list and your positions are stored in `%LOCALAPPDATA%\EGPlayer` (`library.json`, `positions.json`) on this PC
-only, and removed on uninstall. *Playback → Continue videos where they were stopped* turns that off, and
+The list, your positions and favourites are stored in `%LOCALAPPDATA%\EGPlayer` (`library.json`, `positions.json`,
+`lists.json`) on this PC only, and removed on uninstall. *Playback → Continue videos where they were stopped* turns that off, and
 *Forget where videos were stopped* clears it.
 
 ## Movie mode and the queue
@@ -197,6 +201,39 @@ go black for a couple of seconds.
 for *Play next*, *Add to the queue* or *Play these in a row*. `Q` slides the queue in over the video: click to jump,
 drag to reorder, drop files to add, shuffle, repeat all or one, clear. Queued videos follow each other straight away.
 Without a queue, a card offers the next video of the list you were in. The queue is kept between sessions.
+
+## Playlists, web links and discs
+
+- **Playlist files** (`.m3u8`, `.m3u`, `.pls`, `.xspf`): open or drop one, and its videos become the queue. The queue panel
+  adds a playlist to the queue and saves the queue as one. Entries that aren't there, and anything that isn't a video, are
+  left out. A playlist can't name folders on other computers (except its own), so opening one never makes Windows sign
+  in somewhere.
+- **Web links** (`Ctrl+Shift+L`, or drop one): `https`, `http`, `rtsp` and `rtmp` addresses of a video or stream. Certificates
+  are checked. A file from the web can't open files on this PC, and no other program is started, so pages such as YouTube's
+  don't work. Links can be favourites and in the queue; they can't be edited, and nothing is made for them in the background.
+- **DVD and Blu-ray** (*File → Open disc*): a disc in a drive, its folder (`VIDEO_TS`, `BDMV`) or an ISO image. The longest
+  title plays; *Playback → Titles on the disc* has the others. Chapters, languages and subtitles work as usual, menus don't.
+  Copy-protected discs are recognised and not opened. Every disc is tried in a separate process first, because the
+  libraries that read discs can crash on damaged ones.
+
+## Equalizer
+
+*Audio → Equalizer…* or `Shift+E`: ten bands of ±12 dB, 622 presets in groups with a search field, and your own settings under
+a name. It works for every video in the player and in movie mode; the editor and exports keep the original sound. Unless you
+switch it off, everything is turned down as far as needed so raised bands don't distort.
+
+Every preset says where it comes from:
+
+- **Published curves** (35), fitted to the ten bands: equal-loudness contours for quiet listening (ISO 226), the cinema X-curve
+  (SMPTE ST 202) and the Academy curve of old films (SMPTE ST 214), record, tape, FM and CD time constants, the Speech
+  Intelligibility Index, NAL-R gains, Harman's listener preference. Where ten bands of ±12 dB can't follow a curve all the
+  way, the preset goes as far as they reach.
+- **Headphones** (299): [AutoEq](https://github.com/jaakkopasanen/AutoEq)'s ten-band settings, from measurements by oratory1990,
+  crinacle, RTINGS and others, for the Harman target (MIT licence).
+- **Mixing practice** (287): speech, films and TV, games, music, rooms and speakers, repairing recordings, old media. These are
+  set by hand and meant to be adjusted.
+
+The presets under *Hearing* are not a hearing aid and no medical advice. `tools/make_eq_presets.py` writes them all.
 
 ## Enhancements
 
@@ -222,6 +259,13 @@ interlaced videos.
 - **Chapters** get a button and marks on the seek bar. `0` to `9` jump to 0 to 90 %.
 - **Media keys**, headset buttons and Windows' own media controls (volume menu, lock screen): play, pause, stop (pauses and
   keeps your place), next and previous video, skip and seek, with the video's title and picture. Can be switched off.
+
+## On top, and settings backup
+
+- *View → Keep on top*: off, while a video plays, or always. Full screen isn't affected; the mini player is always on top.
+- *Tools → Back up settings…* writes settings, places, favourites and the queue to a file; *Restore settings…* takes the parts
+  you choose from one. A file can't change where updates come from or where things are saved, and can't add folders on other
+  computers.
 
 ## Accessibility
 
@@ -291,6 +335,9 @@ Press `F1` in the app for the full list.
 | `0` to `9`, `J` / `L`, `S` | In movie mode: jump to 0 to 90 %, skip back / forward, skip intro or credits |
 | `,` / `.` | One frame back / forward |
 | `Ctrl+U` | Accessibility |
+| `Shift+E` | Equalizer |
+| `Ctrl+Shift+L` | Open a web link |
+| `Ctrl+Shift+F`, `Ctrl+Shift+W` | Favourite, watch list |
 | `Tab`, `F6` | Next control, next part of the window |
 | `C`, `G` / `H` | Subtitles on/off, 0.1 s earlier / later (`Shift`: sound) |
 | `Ctrl+Shift+U` / `A` | Next subtitle / audio track |
@@ -332,6 +379,11 @@ egplayer/
   segments.py      intros and credits, by chapters or audio fingerprints
   comfort.py       dimmed monitors, sleep timer, skip buttons, "still watching?", the kept queue
   mediakeys.py     Windows' media controls and media keys
+  equalizer.py     the sound equalizer and its window; eqpresets.py: its presets (written by tools/make_eq_presets.py)
+  sources.py       web links and playlist files; what can be played besides files
+  discs.py         DVDs and Blu-rays: recognising, refusing protected ones, trying them in a process of their own
+  lists.py         favourites and the watch list
+  backup.py        settings in a file; backup_dialog.py: which parts to restore
   access.py        accessibility: settings, colour vision, captions, tracks, speech, keyboard and screen readers
   access_dialog.py the Accessibility window
   flash.py         dims flashing lights (OpenGL)
@@ -378,6 +430,8 @@ release.ps1        version → exe → installer → latest.json → GitHub Rele
 ## Licence
 
 EG Player is free software under the [GNU General Public License v3.0](LICENSE).
+
+The licences of everything it comes with are in [tools/licenses](tools/licenses) and, in an installed copy, in `licenses`.
 
 It bundles GPL builds of libmpv ([shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake))
 and FFmpeg ([BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds)), and uses Qt for Python

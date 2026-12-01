@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, Q
 from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QStyle,
                                QStyledItemDelegate, QVBoxLayout)
 
-from . import access, theme
+from . import access, sources, theme
 from .library import Details, Video
 from .positions import norm
 from .slidepanel import SlidePanel
@@ -90,14 +90,14 @@ class PlayQueue(QObject):
         if not n:
             return None
         if i < 0:
-            return next((p for p in self.items if norm(p) not in self._played and os.path.exists(p)), None) if step > 0 else None
+            return next((p for p in self.items if norm(p) not in self._played and sources.there(p)), None) if step > 0 else None
         for k in range(1, n + (self.repeat == "all")):
             j = i + k * step
             if not 0 <= j < n:
                 if self.repeat != "all":
                     return None
                 j %= n
-            if os.path.exists(self.items[j]):
+            if sources.there(self.items[j]):
                 return self.items[j]
         return None
 
@@ -151,6 +151,10 @@ class _Rows(QStyledItemDelegate):
             w, h = pm.width() * s, pm.height() * s
             p.drawPixmap(QRectF(pic.center().x() - w / 2, pic.center().y() - h / 2, w, h), pm, QRectF(pm.rect()))
             p.restore()
+        elif not sources.is_file(path):
+            p.setFont(theme.icon_font(22))
+            p.setPen(QColor("#4c4c54"))
+            p.drawText(pic, Qt.AlignCenter, theme.ICONS["cloud" if sources.is_link(path) else "movie"] if theme.icon_families() else "▶")
         sec = self.panel.lengths.get(norm(path), 0)
         if sec > 0:
             from .browser import length_text
@@ -167,7 +171,7 @@ class _Rows(QStyledItemDelegate):
         box = QRect(x, pic.top(), r.right() - x - (36 if hover else 10), PIC_H)
         p.setFont(self._name)
         p.setPen(QColor("#ffffff" if now else theme.TEXT))
-        name = os.path.splitext(os.path.basename(path))[0]
+        name = sources.title(path)
         fm = QFontMetrics(self._name)
         lines, rest = [], name
         while rest and len(lines) < 2:
@@ -188,7 +192,7 @@ class _Rows(QStyledItemDelegate):
         p.setFont(self._dim)
         p.setPen(QColor(theme.ACCENT if now else theme.TEXT_DIM))
         p.drawText(QRect(x, y + 1, box.width(), 16), Qt.AlignLeft | Qt.AlignVCenter,
-                   "Now playing" if now else QFontMetrics(self._dim).elidedText(os.path.basename(os.path.dirname(path)), Qt.ElideRight, box.width()))
+                   "Now playing" if now else QFontMetrics(self._dim).elidedText(sources.place(path), Qt.ElideRight, box.width()))
         if hover:
             c = self.cross(r)
             p.setFont(theme.icon_font(11))
@@ -270,7 +274,7 @@ class _List(QListWidget):
 
     def dropEvent(self, e):
         if e.mimeData().hasUrls():
-            self.panel.filesDropped.emit([u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()])
+            self.panel.filesDropped.emit(sources.dropped(e.mimeData()))
             e.acceptProposedAction()
             return
         super().dropEvent(e)
@@ -280,6 +284,8 @@ class _List(QListWidget):
 class QueuePanel(SlidePanel):
     play = Signal(str)
     filesDropped = Signal(list)
+    openRequested = Signal()
+    saveRequested = Signal()
 
     def __init__(self, queue: PlayQueue, viewer):
         super().__init__(viewer, "queuePanel")
@@ -303,9 +309,11 @@ class QueuePanel(SlidePanel):
         head.addStretch(1)
         self.btn_shuffle = theme.icon_button("shuffle", "Shuffle what's still to come", 14)
         self.btn_repeat = theme.icon_button("repeat", "", 14)
+        self.btn_load = theme.icon_button("open", "Add a playlist file to the queue…", 14)
+        self.btn_save = theme.icon_button("save", "Save the queue as a playlist…", 14)
         self.btn_clear = theme.icon_button("delete", "Clear the queue", 14)
         self.btn_close = theme.icon_button("close", "Close (Q)", 12)
-        for b in (self.btn_shuffle, self.btn_repeat, self.btn_clear, self.btn_close):
+        for b in (self.btn_shuffle, self.btn_repeat, self.btn_load, self.btn_save, self.btn_clear, self.btn_close):
             head.addWidget(b)
         lay.addLayout(head)
         self.list = _List(self)
@@ -317,6 +325,8 @@ class QueuePanel(SlidePanel):
         lay.addWidget(self.empty, 1)
         self.btn_shuffle.clicked.connect(lambda: self.queue.shuffle(self.current_key))
         self.btn_repeat.clicked.connect(self.queue.next_repeat)
+        self.btn_load.clicked.connect(self.openRequested)
+        self.btn_save.clicked.connect(self.saveRequested)
         self.btn_clear.clicked.connect(self.queue.clear)
         self.btn_close.clicked.connect(self.close_panel)
         access.make_keyboard(self)
@@ -342,6 +352,7 @@ class QueuePanel(SlidePanel):
         self.btn_repeat.setStyleSheet(f"color: {theme.ACCENT};" if q.repeat != "off" else "")
         self.btn_shuffle.setEnabled(len(q) > 2)
         self.btn_clear.setEnabled(bool(len(q)))
+        self.btn_save.setEnabled(bool(len(q)))
         self.list.setVisible(bool(len(q)))
         self.empty.setVisible(not len(q))
         if [self.list.item(i).data(Qt.UserRole) for i in range(self.list.count())] != q.items:
@@ -351,7 +362,7 @@ class QueuePanel(SlidePanel):
                 it = QListWidgetItem()
                 it.setData(Qt.UserRole, f)
                 it.setToolTip(f)
-                it.setData(Qt.AccessibleTextRole, os.path.splitext(os.path.basename(f))[0])
+                it.setData(Qt.AccessibleTextRole, sources.title(f))
                 self.list.addItem(it)
             self.list.verticalScrollBar().setValue(at)
         if self.isVisible():
@@ -360,7 +371,9 @@ class QueuePanel(SlidePanel):
     def _want(self):
         want = []
         for f in self.queue.items:
-            if norm(f) not in self.pictures:
+            if not sources.is_file(f):
+                self.pictures[norm(f)] = QPixmap()
+            elif norm(f) not in self.pictures:
                 try:
                     st = os.stat(f)
                     want.append(Video(f, st.st_size, int(st.st_mtime), 0))
@@ -381,5 +394,5 @@ class QueuePanel(SlidePanel):
             e.acceptProposedAction()
 
     def dropEvent(self, e):
-        self.filesDropped.emit([u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()])
+        self.filesDropped.emit(sources.dropped(e.mimeData()))
         e.acceptProposedAction()
