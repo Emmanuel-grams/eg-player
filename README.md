@@ -17,7 +17,7 @@ Until version 1.4 it was called EG Player.
     <img src="docs/preview.webp" width="900" alt="A short film of Lyrelight: the media browser, the player frame by frame, movie mode, enhancements, the equalizer, the editor, and high contrast">
   </picture>
   <br>
-  <sub>The player itself, 47 seconds. <a href="docs/preview.mp4?raw=true">Download the sharper film (MP4, 2 MB)</a>. The videos in it were painted for it.</sub>
+  <sub>The player itself, 47 seconds. <a href="https://github.com/Emmanuel-grams/eg-player/raw/main/docs/preview.mp4">Download the sharper film (MP4, 2 MB)</a>. The videos in it were painted for it.</sub>
 </p>
 
 - **Plays almost any video:** MP4, MKV, MOV, AVI, WebM, WMV, FLV, TS/M2TS, MPG, VOB, MXF, 3GP, OGV
