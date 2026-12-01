@@ -8,7 +8,8 @@
 # Lyrelight
 
 A fast, lightweight Windows video player with frame-accurate scrubbing, playback speed in any
-percentage, pixel-level detail viewing and a small DaVinci Resolve-style editor.
+percentage, pixel-level detail viewing and a small DaVinci Resolve-style editor. And a music player, with bit-perfect sound
+and three looks.
 Until version 1.4 it was called EG Player.
 
 <p align="center">
@@ -30,10 +31,12 @@ Until version 1.4 it was called EG Player.
   thumbnail and it runs through frames from the whole video; move along it to look around.
 - **Movie mode** (`T`): full screen with nothing but the film. Controls fade in over the picture when the mouse moves
   and leave again by themselves.
+- **Music** (`Ctrl+3`): a library for 100,000 songs and more, gapless and bit-perfect, with timed lyrics, filters, playlists and a
+  signal path that shows everything that happens to the sound. Three looks: Library, Studio, and Stage, a world that moves to it.
 - **Video queue:** line up videos in the media browser or the player; they play back to back.
 - **Favourites and a watch list**, playlist files (M3U, PLS, XSPF), web links, DVDs and Blu-rays without copy protection.
 - **Equalizer** (`Shift+E`) with ten bands and 622 presets, always on top, settings backup.
-- **Screen saver:** when nothing plays, and in movie mode when the queue has run out.
+- **Screen saver:** when nothing plays, in movie mode when the queue has run out, and whenever you like (`Shift+S`).
 - **Enhancements** (`E`): night mode, clearer voices, picture looks, smooth gradients, ambient glow, skipping intros and
   credits, a sleep timer, a mini player and more. All of it off until you choose it.
 - **Accessibility** (`Ctrl+U`): larger text and buttons, high contrast, caption styles, colour vision filters, mono
@@ -200,9 +203,14 @@ Press `T`, or switch **Movie mode** on in the media browser so every video you o
 - **Controls** fade in when the mouse moves: play, 10 seconds back and forward, next, volume, speed, queue, sound and
   subtitles, full screen. Pointing at the seek bar shows a picture of that moment. The back arrow returns to your
   videos, `Esc` to the normal player.
+- **They go** two seconds after the mouse stops, wherever it rests, or at once with a click on empty space beside them. The bar
+  of the normal player does the same in full screen.
 - **Click** the film to pause, double-click or `F` for a window. `←`/`→` skip 10 seconds, the wheel changes the volume.
 - It opens from black with the film's title, and goes through black from one queued video to the next.
 - Paused for a moment, the picture dims and shows the title, what's left, and when it will end.
+
+Full screen works on every page: `F11` or the button at the right end of the tabs, which takes you back, too. The tabs stay there
+in the media browser and the Music tab; over a film both buttons come and go with the bar.
 
 Full screen is **borderless**: an ordinary window without a frame, so the monitor's signal is never interrupted.
 *View → Full screen type → Exclusive* lets the graphics driver take the screen over instead, which makes some monitors
@@ -266,10 +274,58 @@ interlaced videos.
   one folder, by comparing their sound on this PC. Credits lead to the next video.
 - **Comfort:** sleep timer (15 to 60 minutes or the end of the video), dimming of the other monitors, "Are you still
   watching?" after 3 videos and 90 minutes, subtitles for a moment after skipping back and while muted.
-- **Mini player** (`W`): a small window that stays above the others. Drag to move, drag a corner to resize.
+- **Mini player** (`W`): a small window that stays above the others. Drag to move, drag a corner to resize. From the normal
+  player too, with the button beside the movie mode one; it goes back to where it came from.
 - **Chapters** get a button and marks on the seek bar. `0` to `9` jump to 0 to 90 %.
 - **Media keys**, headset buttons and Windows' own media controls (volume menu, lock screen): play, pause, stop (pauses and
   keeps your place), next and previous video, skip and seek, with the video's title and picture. Can be switched off.
+
+## Music
+
+The third tab (`Ctrl+3`). It reads the folders you choose (at first Windows' Music folder), or the whole PC, and never changes a file.
+
+- **Scan this PC** finds every sound on every internal and USB drive: in hidden folders, programs, games and Windows, too, in about 120
+  kinds of files (what the tag reader doesn't know, FFmpeg is asked about), and those that are only online, by their names. Only the
+  recycle bin and copies of the same files (WinSxS, Avast's sandbox) are left out; *Locations…* can leave out programs, games, hidden folders and
+  Windows. Afterwards the whole PC is looked through every 12 hours, and folders with sounds whenever the tab is opened first. *Stop*
+  keeps what was found.
+- **Sounds:** what such a scan finds that has no album, and is shorter than 30 seconds or belongs to a program or game and names no
+  artist, gets a section of its own, so it isn't among the songs, artists and genres. In folders you add yourself, everything is a song.
+- **Search** looks only through what's chosen: the folder with what's in it, the album that's open, the playlist, the artist. The box says
+  what it is.
+- **Enhancements** (`E`): 367 of them in 19 kinds, made out of 44 processors of our own (`shell/egfx.h`): bass, treble, tone, voice, clarity,
+  warmth, punch, loudness, stereo, headphones, loudspeakers, 34 rooms, echoes, movement, old machines, repair, pitch, strange ones, and
+  surroundings such as rain. Up to 24 at once, in any order, each with its settings; 40 sets to begin with, and your own. *Without* held
+  down compares, *Same loudness* keeps the level while comparing. What they cost and how late they make the sound is said.
+
+- **Sound:** a small engine of its own (`shell/egaudio.c`). With nothing switched on, every sample goes to the device's buffer as it
+  was in the file, and one song follows another without a sample too many. Output through Windows' mixer, or *exclusive* past
+  it, at the song's own rate where the device takes it. The rest is worked out in 64 bits: equalizer, parametric filters (files of AutoEq,
+  Equalizer APO or REW, for each output on its own), loudness (ReplayGain, or measured once a song has been played), crossfeed for headphones, balance, mono, speed and pitch, overlapping songs. A peak guard keeps what you change from
+  distorting. *Music → Sound*, or the sliders in the bar.
+- **Signal path:** the button in the bar says what happens to the sound and shows every step: gold is untouched, blue changed by
+  you, grey made smaller.
+- **Damaged files:** every song is decoded in a process of its own. One that can't be read is said, and left out.
+- **Library:** MP3, FLAC, ALAC, AAC, Opus, Vorbis, WAV, AIFF, APE, WavPack, TTA, Musepack, WMA, DSD and others; several artists, discs,
+  compilations, editions, CUE sheets, covers in the file or the folder. Albums, artists, songs, genres, composers, folders.
+- **Filters** in the search box: words search everywhere, and `format is lossless and rating at least 3`, `year 1990..1999`,
+  `not played` or `added within 30 days` work, with *and*, *or*, *not* and brackets. *Save as playlist* makes one that fills itself.
+- **Lyrics** from the tags, or an `.lrc` or `.txt` file beside the song, timed by line or by word. A click on a line goes there.
+- Ratings, favourites, playlists (M3U in and out), a queue that's kept, shuffle that keeps an artist's songs apart, a mini player,
+  media keys.
+- **Three looks** (`Ctrl+Alt+1` to `3`, or the switch at the right of the tabs). The song, the search and the chosen album stay.
+  - **Library:** covers in a grid; an album opens in its place. Folders as a tree at the left, as in the media browser. Now playing (`T`)
+    has the lyrics over the cover's colours.
+  - **Studio:** columns, a table you arrange, the filter as text, levels, spectrum, waveform, signal path, and everything about the
+    file that plays: some 50 details, what was measured in its sound, all its tags, and a picture of its frequencies you can click.
+  - **Stage:** a map of your albums over the screen saver's world: a panel for each folder or genre, with a picture of what's in it. A click on a folder opens its songs: the chosen one large on a line that stays, the others glide past it (wheel, touchpad, arrows, dragging), folders in it to the right, the way back to the left. A click on an album takes the camera to one
+    of 16 angles, the lights take its colour, and its cover flies into the card. Now playing
+    takes the whole window: pillars follow the spectrum, strings sound with the notes, fog breathes with the bass, and the angle
+    changes with each song and beat. Controls go as in movie mode.
+- A video pauses the music; back on the Music tab it goes on. Opening songs from Explorer leads here.
+
+Not in it yet: changing tags, lyrics and album data from the web, similar songs, CDs, podcasts, ASIO. Ratings and playlists aren't part
+of the settings backup.
 
 ## On top, and settings backup
 
@@ -278,21 +334,34 @@ interlaced videos.
   you choose from one. A file can't change where updates come from or where things are saved, and can't add folders on other
   computers.
 
+## Startup intro
+
+Opened without a file, Lyrelight begins with its title: the icon comes together, and its playhead becomes a beam of light that opens
+into the window. Any key or click skips it. *View → Startup intro* has a longer one that goes through the screen saver's world, and
+turns it off.
+
 ## Screen saver
 
 When nothing plays, the picture fades to black and the icon comes together with Lyrelight's name. Then a wave of light goes out
 over a field of glass pillars, seen from high above, that come up without an end out of an abyss full of fog. Seven strings of
 light rise from its middle, lights and cubes, some solid and some of glass, float between the pillars, and the camera winds down
-into it. It's a 72-second loop without a seam. The pillars near the middle are the videos you watched lately, taller the longer. To wake up, the camera goes up again, the
-lights gather and lead it down into the abyss, and the player fades back in.
+into it. It's a 72-second loop without a seam. The pillars near the middle are the videos you watched lately, taller the longer.
+To wake up, the camera goes up again, the lights gather and lead it down into the abyss, and the player fades back in.
 
 - It starts after a minute without mouse or keyboard when no video is open or the video has ended, also over the media browser,
   and after five minutes of pause. Any key, click or movement ends it and does nothing else; a second one hurries it.
 - **Movie mode:** it follows a few seconds after the last film, when the queue has run out. *Up next* and *Are you still
   watching?* come first.
-- Never while a video plays or opens, over the editor, a dialog or a menu, in the mini player, or once the sleep timer has
-  stopped a film. The screen may turn off as usual meanwhile.
-- *View → Screen saver* turns it off, sets the time (30 seconds to 10 minutes) and shows it at once. With less movement set in
+- By itself never while a video plays or opens, over the editor, a dialog or a menu, in the mini player, or once the sleep timer
+  has stopped a film.
+- **Whenever you like:** `Shift+S`, the button at the right end of the tabs (also in full screen), the one over a film, or the
+  context menu. A film waits until you're back, music plays on.
+- **On the Stage** everything in front fades and the scene itself fills the screen, moving to the music, with another camera angle
+  now and then. There it also starts by itself while music plays, but not over lyrics.
+- It fills the whole screen and gives the window back while all is dark. By itself it does so only if Lyrelight is the window in
+  front. *View → Screen saver → Fill the whole screen* turns that off. Volume and media keys don't end it.
+- While it's on, neither the screen nor the PC goes to sleep.
+- *View → Screen saver* turns the automatic start off and sets the time (30 seconds to 10 minutes). With less movement set in
   Windows or under *Accessibility*, it fades in and the camera stands still.
 
 ## Accessibility
@@ -347,7 +416,7 @@ Press `F1` in the app for the full list.
 
 | Keys | Action |
 |---|---|
-| `Ctrl+1` / `Ctrl+2` | Media browser / player |
+| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Media browser / player / music |
 | `Ctrl+F`, `F5`, `Ctrl+wheel` | In the media browser: search, rescan, thumbnail size |
 | `Space` / `K` | Play / pause |
 | `←` `→` | Previous / next frame |
@@ -364,7 +433,12 @@ Press `F1` in the app for the full list.
 | `,` / `.` | One frame back / forward |
 | `Ctrl+U` | Accessibility |
 | `Shift+E` | Equalizer |
+| `Shift+S` | Screen saver |
+| `F11` | Full screen / window, on every page |
 | `Ctrl+Shift+L` | Open a web link |
+| Music: `Space`, `Shift+N` / `P`, `Ctrl+←/→`, `Ctrl+↑/↓` | Play, next / previous song, 5 seconds, volume |
+| Music: `T`, `Ctrl+L`, `Q`, `E`, `W`, `F` | Now playing, lyrics, queue, enhancements, mini player, full screen |
+| `Ctrl+Alt+1` / `2` / `3` | Library, Studio, Stage |
 | `Ctrl+Shift+F`, `Ctrl+Shift+W` | Favourite, watch list |
 | `Tab`, `F6` | Next control, next part of the window |
 | `C`, `G` / `H` | Subtitles on/off, 0.1 s earlier / later (`Shift`: sound) |
@@ -407,7 +481,11 @@ egplayer/
   segments.py      intros and credits, by chapters or audio fingerprints
   comfort.py       dimmed monitors, sleep timer, skip buttons, "still watching?", the kept queue
   mediakeys.py     Windows' media controls and media keys
-  saver.py         the screen saver: its scene (OpenGL), the transition, when it starts
+  saver.py         the screen saver and the intro: the scene (OpenGL), the transition, when it starts
+  corner.py        the buttons for the screen saver and full screen
+  music/           the Music tab: engine.py (the sound engine), tags.py, scan.py (a process of its own), db.py (SQLite, filters),
+                   player.py (queue and playback), lyrics.py, covers.py, analysis.py, page.py, looks.py, side.py,
+                   now.py, stage.py, flow.py (the list of songs), stagefx.py and shots.py (animations, camera), bare.py (the Stage as a screen saver), details.py, enhance.py and fxpanel.py, views.py, ui.py
   equalizer.py     the sound equalizer and its window; eqpresets.py: its presets (written by tools/make_eq_presets.py)
   sources.py       web links and playlist files; what can be played besides files
   discs.py         DVDs and Blu-rays: recognising, refusing protected ones, trying them in a process of their own
@@ -438,6 +516,7 @@ egplayer/
 shell/
   egthumbs.c       Explorer thumbnail provider DLL (built with Zig by build.ps1)
   egmedia.c        Windows' media controls DLL (built with Zig by setup.ps1 and build.ps1)
+  egaudio.c        the sound engine for music (the same), with egfx.h, the processors of the enhancements
 installer/
   Lyrelight.iss     Inno Setup script (per-user install, shortcuts, uninstaller)
   assoc.iss        generated "Open with" / Default-apps registry entries
@@ -464,5 +543,5 @@ The licences of everything it comes with are in [tools/licenses](tools/licenses)
 
 It bundles GPL builds of libmpv ([shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake))
 and FFmpeg ([BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds)), and uses Qt for Python
-(LGPL). Automatic captions use whisper.cpp, Silero VAD and OpenAI's Whisper models, all MIT
+(LGPL) and mutagen (GPL 2 or later) for music tags. Automatic captions use whisper.cpp, Silero VAD and OpenAI's Whisper models, all MIT
 ([notices](tools/whisper-licenses.txt)).

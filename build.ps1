@@ -28,6 +28,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "compiling egmedia.dll failed - run setup.ps1 to install ziglang" }
     Copy-Item "$root\bin\*" "$out\bin" -Recurse -Force
     Copy-Item "$root\build\egmedia.dll" "$out\bin" -Force
+    # the sound engine for music
+    & $py -m ziglang cc -target x86_64-windows-gnu -O2 -Wall -s -shared -o "$root\build\egaudio.dll" "$root\shell\egaudio.c" -lole32 -luuid
+    if ($LASTEXITCODE -ne 0) { throw "compiling egaudio.dll failed" }
+    Copy-Item "$root\build\egaudio.dll" "$out\bin" -Force
+    try { Copy-Item "$root\build\egaudio.dll" "$root\bin" -Force } catch { Write-Host "bin\egaudio.dll is in use and stays as it is" }
     try { Copy-Item "$root\build\egmedia.dll" "$root\bin" -Force } catch { Write-Host "bin\egmedia.dll is in use and stays as it is" }
     # automatic captions: the speech engine needs Microsoft's C++ runtime, which a fresh PC may not have
     if (-not (Test-Path "$out\bin\whisper\whisper-cli.exe")) { throw "bin\whisper missing - run setup.ps1 first." }
@@ -56,7 +61,8 @@ try {
     $texts = @{ "python.txt" = "$pyhome\LICENSE.txt"; "mingw-w64.txt" = "$site\ziglang\lib\libc\mingw\COPYING"
                 "python-mpv-GPL.txt" = "$site\python_mpv-*.dist-info\licenses\LICENSE.GPL"
                 "python-mpv-LGPL.txt" = "$site\python_mpv-*.dist-info\licenses\LICENSE.LGPL"
-                "pyinstaller.txt" = "$site\pyinstaller-*.dist-info\licenses\COPYING.txt" }
+                "pyinstaller.txt" = "$site\pyinstaller-*.dist-info\licenses\COPYING.txt"
+                "mutagen.txt" = "$site\mutagen-*.dist-info\licenses\COPYING" }
     foreach ($t in $texts.GetEnumerator()) {
         $src = Get-Item $t.Value -ErrorAction SilentlyContinue | Select-Object -First 1
         if (-not $src) { throw "licence text missing: $($t.Value)" }

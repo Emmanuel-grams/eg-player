@@ -1,11 +1,13 @@
 """Which parts of a settings file to take."""
 from __future__ import annotations
 
+import json
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import QCheckBox, QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
-from . import access
+from . import access, backup
 from .backup import Backup
 
 
@@ -19,13 +21,17 @@ class RestoreDialog(QDialog):
         t = QLabel(f"Settings saved {b.made}" if b.made else "Settings")
         t.setObjectName("enhanceTitle")
         lay.addWidget(t)
-        plain = [k for k in b.settings if not k.startswith("library/")]
-        folders = b.settings.get("library/folders") or []
+        plain = [k for k in b.settings if not k.startswith(backup.PLACES)]
+        folders = list(b.settings.get("library/folders") or [])
+        try:
+            folders += [f for f in json.loads(b.settings.get("music/folders") or "[]") if f not in folders]
+        except ValueError:
+            pass
         n_lists = sum(len(v) for v in b.lists.values())
         self.boxes: dict[str, QCheckBox] = {}
         for key, text, n in (("settings", f"Settings ({len(plain)}): replace the ones here", len(plain)),
-                             ("folders", f"Where the media browser looks ({len(folders)} folder{'' if len(folders) == 1 else 's'}): replace",
-                              len(folders) or ("library/whole_pc" in b.settings)),
+                             ("folders", f"Where to look for videos and music ({len(folders)} folder{'' if len(folders) == 1 else 's'}): replace",
+                              len(folders) or any(k.startswith(backup.PLACES) for k in b.settings)),
                              ("positions", f"Where videos were stopped ({len(b.positions)}): add", len(b.positions)),
                              ("lists", f"Favourites and watch list ({n_lists}): add", n_lists),
                              ("queue", f"Queue ({len(b.queue)}): add", len(b.queue))):

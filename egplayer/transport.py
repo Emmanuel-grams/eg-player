@@ -215,6 +215,8 @@ class TransportBar(QWidget):
     timeFormatToggled = Signal()
     queueToggled = Signal()
     movieRequested = Signal()
+    miniRequested = Signal()
+    emptyClicked = Signal()           # beside the buttons
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -333,11 +335,13 @@ class TransportBar(QWidget):
         self.btn_info = B("info", "Media info (Ctrl+I)", checkable=True)
         self.btn_queue = B("playlist", "Queue (Q)")
         self.btn_movie = B("movie", "Movie mode (T)")
+        self.btn_mini = B("mini", "Mini player (W): a small window above the others")
         self.btn_full = B("fullscreen", "Fullscreen (F / double-click)")
-        for b in (self.btn_snap, self.btn_info, self.btn_queue, self.btn_movie, self.btn_full):
+        for b in (self.btn_snap, self.btn_info, self.btn_queue, self.btn_mini, self.btn_movie, self.btn_full):
             row.addWidget(b)
         self.btn_queue.clicked.connect(self.queueToggled)
         self.btn_movie.clicked.connect(self.movieRequested)
+        self.btn_mini.clicked.connect(self.miniRequested)
         # what gives way first in a narrow window (all of it stays reachable by menu and keyboard)
         self._spare = [[self.btn_info, self.btn_snap], [self.btn_zoom_out, self.lbl_zoom, self.btn_zoom_in, self.btn_fit,
                        self.btn_100, self.btn_peep], [self.lbl_speed], [self.btn_in, self.btn_out, self.btn_loop],
@@ -355,9 +359,22 @@ class TransportBar(QWidget):
         self.vol.setSingleStep(5)
         access.make_keyboard(self)
 
+    def set_full(self, on: bool):
+        theme.set_button_icon(self.btn_full, "unfullscreen" if on else "fullscreen")
+        self.btn_full.setToolTip("Back to the window (F11, F / double-click)" if on else "Fullscreen (F11, F / double-click)")
+        self.btn_full.setAccessibleName("Exit full screen" if on else "Fullscreen")
+
     def set_playing(self, playing: bool):
         self.btn_play.setAccessibleName("Pause" if playing else "Play")
         theme.set_button_icon(self.btn_play, "pause" if playing else "play")
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.emptyClicked.emit()
+        super().mouseReleaseEvent(e)
+
+    def mousePressEvent(self, e):
+        e.accept()  # or the release would go elsewhere
 
     def minimumSizeHint(self):
         return QSize(560, super().minimumSizeHint().height())

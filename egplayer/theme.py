@@ -35,7 +35,7 @@ ICONS = {
     "cloud": "", "broken": "", "library": "", "check": "",
     "close": "", "shuffle": "", "repeat": "", "repeat_one": "", "movie": "",
     "back": "", "cc": "", "replay": "",
-    "star": "\ue734", "star_on": "\ue735", "later": "\ue823",
+    "note": "\uec4f", "saver": "\ue7f4", "star": "\ue734", "star_on": "\ue735", "later": "\ue823",
     "enhance": "", "mini": "", "chapters": "", "moon": "",
 }
 

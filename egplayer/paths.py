@@ -102,6 +102,14 @@ def is_audio_file(path: str | os.PathLike) -> bool:
     return Path(path).suffix.lower().lstrip(".") in AUDIO_EXTS
 
 
+MUSIC_EXTS = (AUDIO_EXTS | {"ogg", "dsf", "dff", "m4b", "aifc", "mp2", "spx", "tak", "ofr"}) - {"eac3", "dts"}
+
+
+def is_music_file(path: str | os.PathLike) -> bool:
+    """One that opens on the Music page."""
+    return Path(path).suffix.lower().lstrip(".") in MUSIC_EXTS
+
+
 def is_media_file(path: str | os.PathLike) -> bool:
     ext = Path(path).suffix.lower().lstrip(".")
     return ext in VIDEO_EXTS or ext in AUDIO_EXTS

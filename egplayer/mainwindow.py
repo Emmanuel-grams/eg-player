@@ -9,7 +9,7 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QLocale, QPoint, QProcess, QSettings, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QPainter, QPixmap
+from PySide6.QtGui import QAction, QActionGroup, QCursor, QKeySequence, QPainter, QPixmap
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QDialog, QFileDialog, QInputDialog, QLabel, QMainWindow,
                                QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSplitter, QStackedWidget, QTabBar,
                                QToolButton, QVBoxLayout, QWidget)
@@ -38,6 +38,7 @@ from .mpvwidget import MpvWidget
 from .panels import Inspector, MediaPool
 from .playqueue import PlayQueue, QueuePanel
 from .positions import Positions, norm
+from .corner import FULL, SAVER, WINDOW, CornerButton, FilmCorner
 from .saver import SaverControl
 from .segments import SegmentFinder, from_chapters
 from .project import Clip, History, Timeline, fmt_timecode, frame_of, load_project, save_project
@@ -47,12 +48,14 @@ from .upnext import UpNext
 
 SHORTCUTS = """\
 MEDIA BROWSER
-  Ctrl+1 / Ctrl+2      Media browser / player
+  Ctrl+1 / 2 / 3       Media browser / player / music
   Enter, double-click  Play the selected video
   Ctrl+F               Search      F5  rescan      Ctrl+wheel  thumbnail size
   Hover a thumbnail    Preview; move along it to look through the video
   Ctrl+Shift+F / W     Favourite / watch list (also while a video plays)
   Ctrl+Shift+L         Open a web link
+  Shift+S              Screen saver (anywhere; any key ends it)
+  F11                  Full screen / window (anywhere)      Esc  leave it
 
 PLAYBACK
   Space / K            Play / pause
@@ -79,6 +82,14 @@ MOVIE MODE AND QUEUE
   0 … 9                Jump to 0 … 90 % (movie mode)      J / L  10 seconds back / forward
   , / .                One frame back / forward      S  skip intro or credits
   Shift+N / Shift+P    Next / previous video
+
+MUSIC
+  Space / K            Play / pause      Shift+N / P  next / previous song
+  Ctrl+← / →           Back / forward 5 seconds      Ctrl+↑ / ↓  volume      M  mute
+  T                    Now playing       Ctrl+L  lyrics      Q  queue      E  enhancements      W  mini player
+  Ctrl+Alt+1 / 2 / 3   Library, Studio, Stage        F  full screen
+  Ctrl+F               Search      F5  look for new music      Alt+←  back
+  Enter                Open an album, play a song        Ctrl+Enter  play the album
 
 SUBTITLES AND AUDIO TRACKS
   C                    Subtitles on / off
@@ -118,6 +129,59 @@ EDITOR (Ctrl+E)
 
 def _natural_key(s: str):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
+
+
+class PageTabs(QTabBar):
+    """The pages; at the right end, buttons for the screen saver and full screen, and on the Music page the switch between its looks."""
+
+    def __init__(self):
+        super().__init__()
+        self.btn_saver, self.btn_full = CornerButton(SAVER), CornerButton(FULL)
+        for b in (self.btn_saver, self.btn_full):
+            b.setParent(self)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._place()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._place()
+
+    def _place(self):
+        used = self.tabRect(self.count() - 1).right() if self.count() else 0
+        room = self.width() - used - 20
+        s = self.switch
+        if s is not None:
+            s.adjustSize()
+        looks = s.width() + 14 if s is not None and self.looks else 0
+        both = (self.btn_saver, self.btn_full)
+        for b in both:
+            b.set_small(False)
+        words = sum(b.sizeHint().width() for b in both) + 14
+        for b in both:      # without the words if there's no room for them
+            b.set_small(words + looks > room)
+        x = self.width() - 8
+        for b in (self.btn_full, self.btn_saver):
+            b.resize(b.sizeHint())
+            x -= b.width()
+            b.move(x, (self.height() - b.height()) // 2)
+            b.setVisible(x > used + 8)
+            x -= 6
+        if s is not None:
+            s.move(x - s.width() - 8, (self.height() - s.height()) // 2)
+            s.setVisible(self.looks and s.x() > used + 12)
+
+    def set_full(self, on: bool):
+        self.btn_full.set(WINDOW if on else FULL)
+        self._place()
+
+    switch = None      # between the looks of the Music page
+    looks = False
+
+    def show_looks(self, on: bool):
+        self.looks = on
+        self._place()
 
 
 class MainWindow(QMainWindow):
@@ -185,6 +249,7 @@ class MainWindow(QMainWindow):
         self.crops = CropFinder(self)
         self.segfinder = SegmentFinder(self)
         self.skipper = Skipper(self)
+        self.film_corner = FilmCorner(self.viewer)
         self.skip_button = SkipButton(self.viewer)
         self.stay_button = SkipButton(self.viewer)
         self.still_card = StillCard(self.viewer)
@@ -247,7 +312,7 @@ class MainWindow(QMainWindow):
 
         # ---- pages: media browser | player
         self.browser = MediaBrowser(self.qs, self.positions, self.playq, self.lists)
-        self.tabs = QTabBar()
+        self.tabs = PageTabs()
         self.tabs.setObjectName("pageTabs")
         self.tabs.setAccessibleName("Pages")
         self.tabs.setDrawBase(False)
@@ -256,11 +321,20 @@ class MainWindow(QMainWindow):
         self.tabs.setIconSize(QSize(15, 15))
         self.tabs.addTab(theme.glyph_icon("library"), "Media browser")
         self.tabs.addTab(theme.glyph_icon("video"), "Player")
+        self.tabs.addTab(theme.glyph_icon("note"), "Music")
         self.tabs.setTabToolTip(0, "All your videos (Ctrl+1)")
+        self.tabs.setTabToolTip(2, "Your music (Ctrl+3)")
         self.tabs.setTabToolTip(1, "Player and editor (Ctrl+2)")
         self.pages = QStackedWidget()
         self.pages.addWidget(self.browser)
         self.pages.addWidget(self.main_split)
+        self._music = None                 # the Music page, as soon as it's needed
+        self._music_holder = QWidget()
+        QVBoxLayout(self._music_holder).setContentsMargins(0, 0, 0, 0)
+        self.pages.addWidget(self._music_holder)
+        self._music_waits = False          # paused by a video; goes on when the page is shown again
+        self._music_first = False          # music has played last, not a video: the media keys are for it
+        self._music_full: bool | None = None
         self._resume_on_return = False
         central = QWidget()
         cl = QVBoxLayout(central)
@@ -303,15 +377,21 @@ class MainWindow(QMainWindow):
         self._commit_timer = QTimer(self, singleShot=True, interval=500,
                                     timeout=lambda: self._commit("Adjust clip", reload=False))
         self._reload_timer = QTimer(self, singleShot=True, interval=60, timeout=self._reload_timeline)
-        self._fs_timer = QTimer(self, singleShot=True, interval=2500, timeout=self._fs_autohide)
+        self._fs_timer = QTimer(self, interval=150, timeout=self._fs_autohide)
+        self._fs_pos, self._fs_moved = QPoint(), 0.0
+        self._fs_hidden_from: QPoint | None = None
+        self._pointer = QCursor.pos
         self._info_timer = QTimer(self, interval=500, timeout=self._refresh_info)
         self._pos_timer = QTimer(self, interval=5000, timeout=self._save_position)
         self._pos_timer.start()
         self._pos_disk = time.monotonic()
 
         self.saver = SaverControl(self, self.qs, self._saver_state, lambda: self.movie._last_move if self.movie.active else 0.0,
-                                  self._saver_picture, self._saver_watched)
+                                  self._saver_picture, self._saver_watched, lambda on: self._saver_fill() if on else self._saver_unfill(),
+                                  self._saver_stage)
         self._slept = False  # the sleep timer has stopped the film
+        self._saver_paused: tuple | None = None  # the film that waits for the screen saver to end
+        self._saver_soon = QTimer(self, singleShot=True, interval=120, timeout=self._saver_now)  # a menu or a button has gone by then
         self._build_actions()
         self._connect()
         self._restore_ui()
@@ -482,6 +562,7 @@ class MainWindow(QMainWindow):
         m = mb.addMenu("&View")
         self._act("&Media browser", self.show_browser, "Ctrl+1", menu=m)
         self._act("P&layer", self.show_player, "Ctrl+2", menu=m)
+        self._act("M&usic", self.show_music, "Ctrl+3", menu=m)
         m.addSeparator()
         self.act_movie = self._act("Mo&vie mode", self.toggle_movie, "T", checkable=True, menu=m)
         self.act_movie_always = self._act("Open videos in movie mode", self._toggle_movie_always, checkable=True, menu=m)
@@ -494,8 +575,11 @@ class MainWindow(QMainWindow):
         self.act_editor = self._act("&Editor (media pool, inspector, timeline)", self.toggle_editor, "Ctrl+E",
                                     checkable=True, menu=m)
         self._act("Viewer: Source / &Timeline", self._tab, "Tab", menu=m)
-        self._act("&Fullscreen", self.toggle_fullscreen, ["F", "F11", "Alt+Return"], menu=m)
+        self._act("&Fullscreen", self.full_screen, ["F11", "Alt+Return"], menu=m)
+        self._act("Film in full screen", self.toggle_fullscreen, "F")
         self._act("Leave fullscreen", self.leave_fullscreen, "Esc")
+        self.act_leave = self._act("Back to the window", self._browser_escape, "Esc")
+        self.act_leave.setEnabled(False)
         m.addSeparator()
         self._act("Zoom in", lambda: self.viewer.zoom_by(1.25), ["+", "="], menu=m)
         self._act("Zoom out", lambda: self.viewer.zoom_by(0.8), "-", menu=m)
@@ -518,8 +602,11 @@ class MainWindow(QMainWindow):
             a.setChecked(self.qs.value("view/on_top", "off") == key)
             a.triggered.connect(lambda _=False, k=key: self._set_on_top(k))
             g_top.addAction(a)
+        self._act("Screen saver &now", self.toggle_saver, "Shift+S", menu=m)
         sv = m.addMenu("&Screen saver")
         sv.aboutToShow.connect(lambda: self._fill_saver_menu(sv))
+        si = m.addMenu("Start&up intro")
+        si.aboutToShow.connect(lambda: self._fill_intro_menu(si))
         fm = m.addMenu("F&ull screen type")
         g0 = QActionGroup(self)
         kind = self._fullscreen_kind()
@@ -573,6 +660,44 @@ class MainWindow(QMainWindow):
         self._act("Open snapshot folder", lambda: os.startfile(self._snapshot_dir()), menu=m)
         self._act("Clear thumbnail / waveform cache", self._clear_cache, menu=m)
         self._act("Remove speech models…", self._remove_models, menu=m)
+        # ---- Music
+        m = mb.addMenu("&Music")
+        self.m_music = m
+        u = lambda f: (lambda *_: f(self.music))
+        first = len(self.actions())
+        self._act("Play / pause music", u(lambda p: p.player.toggle()), ["Space", "K"], menu=m)
+        self._act("Next song", u(lambda p: p.player.next()), "Shift+N", menu=m)
+        self._act("Previous song", u(lambda p: p.player.previous()), "Shift+P", menu=m)
+        self._act("5 seconds on", u(lambda p: p.player.jump(5)), "Ctrl+Right")
+        self._act("5 seconds back", u(lambda p: p.player.jump(-5)), "Ctrl+Left")
+        self._act("Music louder", u(lambda p: p.player.set_volume(p.player.volume + .05)), "Ctrl+Up")
+        self._act("Music quieter", u(lambda p: p.player.set_volume(p.player.volume - .05)), "Ctrl+Down")
+        self._act("Music silent", u(lambda p: p.player.set_muted(not p.player.muted)), "M")
+        m.addSeparator()
+        self._act("Now playing", u(lambda p: p.toggle_now()), "T", menu=m)
+        self._act("Lyrics", u(lambda p: p.toggle_lyrics()), "Ctrl+L", menu=m)
+        self._act("Queue", u(lambda p: p.toggle_queue()), "Q", menu=m)
+        self._act("Sound enhancements", u(lambda p: p.toggle_fx()), "E", menu=m)
+        self._act("Mini player for music", self._music_mini, "W", menu=m)
+        self._act("Music in full screen", self._music_fullscreen, "F", menu=m)
+        self._act("Shuffle", u(lambda p: p.player.set_shuffle(not p.player.queue.shuffle)), "Ctrl+Shift+H", menu=m)
+        self._act("Close what's open", self._music_escape, "Esc")
+        self._act("Back", u(lambda p: p.browse.go_back()), ["Alt+Left", "Back"])
+        m.addSeparator()
+        look = m.addMenu("Music look")
+        look.aboutToShow.connect(lambda: (self._empty_menu(look), self.music.fill_looks(look)))
+        for i, name in enumerate(("Library", "Studio", "Stage")):
+            self._act(f"{name} look", u(lambda p, i=i: p.set_look(i)), f"Ctrl+Alt+{i + 1}")
+        sound = m.addMenu("Sound")
+        sound.aboutToShow.connect(lambda: (self._empty_menu(sound), self.music.fill_sound(sound)))
+        m.addSeparator()
+        self._act("Search music", u(lambda p: p.focus_search()), "Ctrl+F", menu=m)
+        self._act("Look for new music", u(lambda p: p.rescan()), "F5", menu=m)
+        self._act("Read all tags again", u(lambda p: p.rescan(True)), menu=m)
+        self._act("Scan this PC for music", u(lambda p: p.scan_pc()), menu=m)
+        self._act("Where to look for music…", u(lambda p: p.edit_folders()), menu=m)
+        self._act("Open a playlist file…", u(lambda p: p.import_playlist()), menu=m)
+        self._music_actions = self.actions()[first:]
         m = mb.addMenu("&Help")
         self._act("&Keyboard shortcuts", self.show_shortcuts, "F1", menu=m)
         self._act("Check for &updates…", self.check_updates, menu=m)
@@ -583,16 +708,16 @@ class MainWindow(QMainWindow):
         # (letters, arrows, Space, Delete…) stay free for the list and the search box
         always = {"&Open video…", "&Import media to pool…", "&New project", "Open &project…", "&Save project", "Save project &as…",
                   "&Export timeline…", "E&xit", "&Media browser",
-                  "P&layer", "Open snapshot folder", "Clear thumbnail / waveform cache", "Remove speech models…", "&Keyboard shortcuts",
+                  "P&layer", "M&usic", "Screen saver &now", "&Fullscreen", "Back to the window", "Open snapshot folder", "Clear thumbnail / waveform cache", "Remove speech models…", "&Keyboard shortcuts",
                   "Forget where videos were stopped", "Continue videos where they were stopped",
                   "Play the next video automatically", "Open videos in movie mode", "Add to the &queue…",
                   "&Accessibility…", "Caption st&yle…", "Next part of the window", "Previous part of the window",
                   "Check for &updates…", "&About Lyrelight", "Make Lyrelight the &default player…",
                   "Add \"Open with Lyrelight\" to Explorer", "Remove Explorer integration"}
-        self._player_actions = [a for a in self.actions() if a.text() not in always]
+        self._player_actions = [a for a in self.actions() if a.text() not in always and a not in self._music_actions]
 
     def _connect(self):
-        self.tabs.currentChanged.connect(lambda i: self.show_player() if i == 1 else self.show_browser())
+        self.tabs.currentChanged.connect(lambda i: (self.show_browser, self.show_player, self.show_music)[i]())
         self.browser.openRequested.connect(self._open_from_browser)
         self.browser.restartRequested.connect(lambda p: self._open_from_browser(p, start=0.0))
         self.browser.movieRequested.connect(lambda p: self._open_from_browser(p, movie=True))
@@ -624,6 +749,14 @@ class MainWindow(QMainWindow):
         mv.enhanceRequested.connect(self._movie_enhance)
         mv.chaptersRequested.connect(self._movie_chapters)
         mv.miniRequested.connect(self.toggle_mini)
+        mv.saverRequested.connect(self.toggle_saver)
+        self.tabs.btn_saver.clicked.connect(self.toggle_saver)
+        self.tabs.btn_full.clicked.connect(self.full_screen)
+        self.film_corner.saver.connect(self.toggle_saver)
+        self.film_corner.full.connect(self.toggle_fullscreen)
+        self.saver.woken.connect(self._saver_woken)
+        self.transport.miniRequested.connect(self.toggle_mini)
+        self.transport.emptyClicked.connect(self._on_bar_clicked)
         self.enh.changed.connect(self._on_enh_changed)
         self.access.changed.connect(self._on_access_changed)
         self.epanel.accessRequested.connect(self.show_access)
@@ -761,8 +894,7 @@ class MainWindow(QMainWindow):
     def show_browser(self, *_):
         if self.movie.active:
             self.leave_movie()
-        if self.isFullScreen():
-            self.leave_fullscreen()
+        self._keep_full()
         self._end_smart_subs()
         if self.pages.currentIndex() == 1 and self.viewer.has_file and not self.viewer.paused:
             self._resume_on_return = True
@@ -774,7 +906,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(paths.APP_NAME)
 
     def show_player(self, *_, resume: bool = True):
-        was_browser = self.pages.currentIndex() == 0
+        was_browser = self.pages.currentIndex() != 1
         self._set_page(1)
         if was_browser:
             # the rest of a double-click in the browser must not reach the video (pause / fullscreen)
@@ -790,19 +922,204 @@ class MainWindow(QMainWindow):
         self._resume_on_return = False
         self.viewer.setFocus()
 
+    # ---- music
+    @property
+    def music(self):
+        if self._music is None:
+            from .music.page import LOOKS, MusicPage
+            from .music.ui import Switch
+            p = self._music = MusicPage(self.qs, self.eq, lambda: self.movie.hide_after, self)
+            self._music_holder.layout().addWidget(p)
+            s = self.tabs.switch = Switch(LOOKS, h=20)
+            s.setParent(self.tabs)
+            s.chosen.connect(p.set_look)
+            s.set(p.look)
+            p.lookChanged.connect(s.set)
+            p.immersive.connect(self._on_immersive)
+            p.miniRequested.connect(self._music_mini)
+            p.fullRequested.connect(self._music_fullscreen)
+            p.saverRequested.connect(self.toggle_saver)
+            p.set_full(self._music_full is not None)
+            p.equalizerRequested.connect(self.show_equalizer)
+            p.told.connect(lambda t: self.statusBar().showMessage(t, 5000))
+            p.stateChanged.connect(self._on_music_state)
+            p.player.started.connect(self._on_music_started)
+            access.make_keyboard(s)
+            self.tabs._place()
+        return self._music
+
+    def show_music(self, *_):
+        if self._mini.active:
+            self.toggle_mini()
+        if self.movie.active:
+            self.leave_movie()
+        self._keep_full()
+        self._end_smart_subs()
+        if self.pages.currentIndex() == 1 and self.viewer.has_file and not self.viewer.paused:
+            self._resume_on_return = True
+            self.viewer.set_paused(True)
+        self.upnext.cancel()
+        self.qpanel.close_panel()
+        self._save_position()
+        p = self.music
+        self._set_page(2)
+        p.begin()
+        self._music_title()
+        if self._music_waits:
+            self._music_waits = False
+            if p.player.playing and p.player.paused:
+                p.player.set_paused(False)
+
+    def _music_title(self):
+        if self._music is not None and self.pages.currentIndex() == 2:
+            t = self._music.title()
+            self.setWindowTitle(f"{t} — {paths.APP_NAME}" if t else paths.APP_NAME)
+
+    def _on_music_state(self):
+        self._music_title()
+        self._media_touch()
+        self.saver.check()
+
+    def _on_music_started(self):
+        self._music_first, self._music_waits = True, False
+        self._slept = False
+        if self.viewer.has_file and not self.viewer.paused:
+            self._resume_on_return = False
+            self.viewer.set_paused(True)
+        self._media_touch()
+
+    def _music_playing(self) -> bool:
+        p = self._music
+        return p is not None and p.player.playing and not p.player.paused
+
+    def _pause_music(self):
+        if self._music_playing():
+            self._music_waits = True
+            self._music.player.set_paused(True)
+
+    def _on_immersive(self, _on: bool = False):
+        self._bars()
+
+    def _bars(self):
+        """What shows above and below the page. In full screen the tabs stay, with their buttons, except over a film; the Stage's now playing
+        has the whole window."""
+        i, full = self.pages.currentIndex(), self._music_full is not None
+        if not self.movie.active:
+            whole = i == 2 and self._music is not None and self._music.immersed
+            film = i == 1 and self._saver_full is None and self.isFullScreen()
+            for w in (self.menuBar(), self.statusBar()):
+                w.setVisible(not (full or film or whole))
+            self.tabs.setVisible(not (film or whole))
+        self.act_leave.setEnabled(i == 0 and full)
+        self._say_full()
+
+    def _say_full(self):
+        """The buttons for full screen: what they do now."""
+        on = self.isFullScreen() and self._saver_full is None
+        self.tabs.set_full(on)
+        self.transport.set_full(on)
+        if self._music is not None:
+            self._music.set_full(on)
+        if self.movie.active or not on or self.pages.currentIndex() != 1:
+            self.film_corner.want(False)
+
+    def full_screen(self, *_):
+        """Full screen or not, whatever page it is."""
+        if self._mini.active or self.pages.currentIndex() == 1:
+            self.toggle_fullscreen()
+        else:
+            self._music_fullscreen()
+
+    def _music_fullscreen(self, *_):
+        """The same for the pages without a film."""
+        self.saver.left()
+        if self._music_full is not None:
+            maxed, self._music_full = self._music_full, None
+            self._exit_full(maxed)
+        else:
+            self._music_full = self.isMaximized()
+            self._enter_full()
+        self._bars()
+
+    def _keep_full(self):
+        """From a film in full screen to another page: that has the whole screen now."""
+        self.saver.left()
+        if self.isFullScreen() and self._music_full is None:
+            self._fs_timer.stop()
+            self.transport.show()
+            self.viewer.unsetCursor()
+            self.tracks.hide()
+            self.epanel.close_panel()
+            editor, maxed = self._fs_restore or (False, False)
+            self._set_editor_visible(editor)
+            self._music_full = maxed
+
+    def _film_full(self):
+        """From another page in full screen to a film: that has the whole screen now."""
+        maxed, self._music_full = self._music_full, None
+        self._fs_restore = (self.act_editor.isChecked(), maxed)
+        self._set_editor_visible(False)
+        self._fs_moved, self._fs_hidden_from = time.monotonic(), None
+        self._fs_timer.start()
+
+    def _music_escape(self, *_):
+        if not self.music.leave() and self._music_full is not None:
+            self._music_fullscreen()
+
+    def _browser_escape(self, *_):
+        s = self.browser.search
+        if s.hasFocus() and s.text():
+            s.clear()
+        elif self._music_full is not None:
+            self._music_fullscreen()
+
+    def _music_mini(self, *_):
+        p = self.music
+        if p.mini is None:
+            from .music.page import MiniMusic
+            p.mini = MiniMusic(p)
+            p.mini.closed.connect(self._music_mini)
+        if p.mini.isVisible():
+            p.mini.hide()
+            if not self._closing:
+                self.show()
+                if self.isMinimized():
+                    self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+                self.raise_()
+                self.activateWindow()
+        else:
+            if self._music_full is not None:
+                self._music_fullscreen()
+            p.mini.place()
+            p.mini.show()
+            self.hide()
+            p.mini.activateWindow()
+
     def _set_page(self, i: int):
+        self.saver.left()
+        if i == 1 and self._music_full is not None:
+            self._film_full()
         self.pages.setCurrentIndex(i)
         self.tabs.blockSignals(True)
         self.tabs.setCurrentIndex(i)
         self.tabs.blockSignals(False)
         for a in (*self._player_actions, self.m_audio.menuAction(), self.m_subs.menuAction()):
             a.setEnabled(i == 1)
+        for a in (*self._music_actions, self.m_music.menuAction()):
+            a.setEnabled(i == 2)
+        self.act_eq.setEnabled(i >= 1)
+        self.tabs.show_looks(i == 2)
         self.lbl_media.setVisible(i == 1)
         self.browser.set_active(i == 0)
+        if i == 2 and self._music is not None and self._music._started:
+            self._music._show_look()
+        self._bars()
 
     def _edit_from_browser(self, path: str):
         self.import_media([path])
         self.show_player(resume=False)
+        if self.isFullScreen():
+            self._leave_full()
         if not self.act_editor.isChecked():
             self.act_editor.setChecked(True)
             self.toggle_editor()
@@ -820,6 +1137,10 @@ class MainWindow(QMainWindow):
 
     def open_any(self, files: list[str]) -> bool:
         """Files, folders, playlists, discs and links, in any mixture. Returns whether something plays now."""
+        if files and not self.act_editor.isChecked() and all(paths.is_music_file(f) and os.path.isfile(f) for f in files):
+            self.show_music()
+            self.music.open_files([os.path.abspath(f) for f in files])
+            return False
         out, subs, lists, left = [], [], 0, 0
         for f in files:
             if sources.is_link(f) or sources.is_disc(f):
@@ -1108,6 +1429,9 @@ class MainWindow(QMainWindow):
 
     def dropEvent(self, e):
         files = sources.dropped(e.mimeData())
+        if self.pages.currentIndex() == 2 and files and all(os.path.isdir(f) or paths.is_music_file(f) for f in files if not sources.is_link(f)):
+            self.music.open_files(files)
+            return
         if files and self.pages.currentIndex() == 0 and all(os.path.isdir(f) and not discs.is_folder(f) for f in files):
             self.browser.add_folders(files)  # folders dropped on the media browser join the library
             return
@@ -1223,7 +1547,8 @@ class MainWindow(QMainWindow):
         if self._closing:
             return
         self._update_awake()
-        self.movie.ended, self.movie.still = eof, False
+        self.movie.set_ended(eof)
+        self.movie.still = False
         self.movie.refresh()
         if not eof:
             self.upnext.cancel()
@@ -1333,6 +1658,9 @@ class MainWindow(QMainWindow):
     def _on_pause(self, paused: bool):
         if not paused:
             self._slept = False
+            if self.viewer.has_file and self.pages.currentIndex() == 1:
+                self._music_first = False
+                self._pause_music()
         self.transport.set_playing(not paused and self.viewer.has_file)
         self.movie.set_paused(paused)
         if paused:
@@ -1344,7 +1672,10 @@ class MainWindow(QMainWindow):
     def _on_file_loaded(self, path: str):
         v = self.viewer
         self.cur_seg = -1
-        if self.pages.currentIndex() == 0 and not v.paused:  # switched to the media browser while it was loading
+        if self.pages.currentIndex() == 1 and not v.paused:
+            self._music_first = False
+            self._pause_music()
+        if self.pages.currentIndex() != 1 and not v.paused:  # switched to another page while it was loading
             v.set_paused(True)
             self._resume_on_return = True
         self.transport.set_playing(not v.paused)
@@ -1742,11 +2073,15 @@ class MainWindow(QMainWindow):
         m.addAction("Pause" if not self.viewer.paused else "Play", self.toggle_play)
         m.addSeparator()
         m.addAction(self.act_movie)
+        if not self.movie.active:
+            m.addAction("Mini player", self.toggle_mini)
+            m.addAction("Screen saver", self.toggle_saver)
         m.addAction("Queue", self._movie_queue)
         if self.movie.active:
             m.addMenu(self.m_audio)
             m.addMenu(self.m_subs)
             m.addAction("Enhancements…", self._movie_enhance)
+            m.addAction("Screen saver", self.toggle_saver)
             m.addAction("Full size" if self._mini.active else "Mini player", self.toggle_mini)
             if not self._mini.active:
                 m.addAction("Fullscreen", self.toggle_fullscreen)
@@ -1774,11 +2109,11 @@ class MainWindow(QMainWindow):
 
     # ---- full screen, borderless unless exclusive was chosen
     def _fullscreen_kind(self) -> str:
-        return fullscreen.EXCLUSIVE if self.qs.value("fullscreen/kind", "") == fullscreen.EXCLUSIVE else fullscreen.BORDERLESS
+        return fullscreen.EXCLUSIVE if not self._soft_full and self.qs.value("fullscreen/kind", "") == fullscreen.EXCLUSIVE else fullscreen.BORDERLESS
 
     def _set_fullscreen_kind(self, kind: str):
         on = self.isFullScreen()
-        maxed = self._movie_restore[1] if self.movie.active else (self._fs_restore or (False, False))[1]
+        maxed = self._movie_restore[1] if self.movie.active else self._music_full if self._music_full is not None else (self._fs_restore or (False, False))[1]
         if on:
             self._exit_full(maxed)
         self.qs.setValue("fullscreen/kind", kind)
@@ -1803,6 +2138,7 @@ class MainWindow(QMainWindow):
             self.showNormal()
 
     def toggle_fullscreen(self):
+        self.saver.left()
         if self._mini.active:
             self.toggle_mini()
             return
@@ -1823,7 +2159,10 @@ class MainWindow(QMainWindow):
         self.tabs.hide()
         self.statusBar().hide()
         self._enter_full()
+        self._fs_moved, self._fs_hidden_from = time.monotonic(), None
         self._fs_timer.start()
+        self._say_full()
+        self.film_corner.want(True)
 
     def leave_fullscreen(self):
         if self.upnext.active:  # Esc first puts away the "Up next" card
@@ -1841,8 +2180,10 @@ class MainWindow(QMainWindow):
         if self.movie.active:
             self.leave_movie()
             return
-        if not self.isFullScreen():
-            return
+        if self.isFullScreen():
+            self._leave_full()
+
+    def _leave_full(self):
         self._fs_timer.stop()
         self.transport.show()
         self.viewer.unsetCursor()
@@ -1852,18 +2193,46 @@ class MainWindow(QMainWindow):
         editor, maxed = self._fs_restore or (False, False)
         self._exit_full(maxed)
         self._set_editor_visible(editor)
+        self._say_full()
 
     def _fs_autohide(self):
-        if self.isFullScreen() and not self.movie.active and not self.transport.underMouse():
-            self.transport.hide()
-            self.viewer.setCursor(Qt.BlankCursor)
+        """In full screen the bar goes when the mouse has been still, wherever it rests."""
+        if not self.isFullScreen() or self.movie.active:
+            self._fs_timer.stop()
+            return
+        now, at = time.monotonic(), self._pointer()
+        if (at - self._fs_pos).manhattanLength() > 2:
+            self._fs_pos, self._fs_moved = at, now
+        f = QApplication.focusWidget()
+        if (QApplication.mouseButtons() != Qt.NoButton or QApplication.activePopupWidget() is not None
+                or f is not None and (self.transport.isAncestorOf(f) or self.film_corner.isAncestorOf(f))):  # being used
+            self._fs_moved = now
+        if not self.transport.isHidden() and now - self._fs_moved > self.movie.hide_after:
+            self._fs_hide()
+
+    def _fs_hide(self):
+        self._fs_hidden_from = self._fs_pos = self._pointer()
+        self.transport.hide()
+        self.film_corner.want(False)
+        self.viewer.setCursor(Qt.BlankCursor)
+
+    def _on_bar_clicked(self):
+        """A click on the empty space of the bar."""
+        if self.isFullScreen() and not self.movie.active:
+            self._fs_hide()
 
     def _on_mouse_activity(self):
         if self.isFullScreen() and not self.movie.active:
+            at = self._pointer()
             if self.transport.isHidden():
+                if self._fs_hidden_from is not None and (at - self._fs_hidden_from).manhattanLength() < 16:
+                    return  # hiding the bar moved the picture under the mouse, not the mouse
                 self.transport.show()
                 self.viewer.unsetCursor()
-            self._fs_timer.start()
+            self.film_corner.want(self.pages.currentIndex() == 1)
+            self._fs_hidden_from, self._fs_pos, self._fs_moved = None, at, time.monotonic()
+            if not self._fs_timer.isActive():
+                self._fs_timer.start()
 
     # ================================================================ movie mode
     def _nice_title(self) -> str:
@@ -1896,7 +2265,8 @@ class MainWindow(QMainWindow):
             self.open_dialog()
             if not self.source_path:
                 return
-        if self.pages.currentIndex() == 0:
+        self.saver.left()
+        if self.pages.currentIndex() != 1:
             self.show_player()
         if self.mode == "timeline":
             self._enter_source_mode()
@@ -1914,6 +2284,7 @@ class MainWindow(QMainWindow):
         for w in (self.menuBar(), self.tabs, self.statusBar(), self.transport):
             w.hide()
         self.act_movie.setChecked(True)
+        self.film_corner.want(False)
         self.movie.enter()
         self._movie_sync()
         if self._loaded == self.source_path:
@@ -1955,6 +2326,7 @@ class MainWindow(QMainWindow):
             if self.isFullScreen():
                 self._exit_full(maxed)
             self._set_editor_visible(editor)
+        self._say_full()
         self._apply_enh()
         self._update_dim()
         self._on_time(self.viewer.time_pos)
@@ -2046,20 +2418,24 @@ class MainWindow(QMainWindow):
         if self._mini.active:
             self._set_mini_layout(False)  # first: Qt grows the window to fit, then its old place is restored
             self._mini.leave()
-            if self._mini_was_full and self.movie.active:
-                self._enter_full()
-            elif self.movie.active and not self._mini_was_movie:
+            if self.movie.active and not self._mini_was_movie:
                 self.leave_movie()
+                if self._mini_was_full:
+                    self.toggle_fullscreen()
+            elif self._mini_was_full and self.movie.active:
+                self._enter_full()
             self._update_dim()
             return
         if not self.source_path:
             return
-        if self.pages.currentIndex() == 0:
+        if self.pages.currentIndex() != 1:
             self.show_player()
         self._mini_was_movie = self.movie.active
         self._mini_was_full = self.isFullScreen()
-        if self._mini_was_full:
-            self._exit_full(self._movie_restore[1] if self.movie.active else (self._fs_restore or (False, False))[1])
+        if self._mini_was_full and self.movie.active:
+            self._exit_full(self._movie_restore[1])
+        elif self._mini_was_full:
+            self._leave_full()
         if not self.movie.active:
             self.enter_movie(mini=True)
         self._set_mini_layout(True)
@@ -2086,7 +2462,7 @@ class MainWindow(QMainWindow):
 
     def _on_paused_outside(self, paused: bool):
         self.still.reset()
-        if not paused and self.pages.currentIndex() == 0:
+        if not paused and self.pages.currentIndex() != 1:
             self.show_player(resume=False)
 
     # ================================================================ Windows' media controls
@@ -2101,6 +2477,22 @@ class MainWindow(QMainWindow):
         if not self.enh["media_controls"]:
             self._media_tick.stop()
             mk.stop()
+            return
+        if self._music_first and self._music is not None and self._music.player.now() is not None:
+            pl, r = self._music.player, self._music.player.now()
+            moving = pl.playing and not pl.paused
+            if moving != self._media_tick.isActive():
+                self._media_tick.start() if moving else self._media_tick.stop()
+            picture = paths.data_dir() / "music-covers" / "small" / f"{r.cover}.jpg" if r.cover and r.cover != "-" else None
+            shown = (r.path, r.sub, str(picture), picture is not None and picture.exists())
+            if shown != self._media_shown:
+                self._media_shown = shown
+                try:
+                    data = picture.read_bytes() if shown[3] else b""
+                except OSError:
+                    data = b""
+                mk.describe(self._music.title(), music=True, picture=data)
+            mk.show(PLAYING if moving else PAUSED, pl.pos, pl.duration, pl.speed, pl.queue.following(False) >= 0, True)
             return
         if not v.has_file:
             self._media_tick.stop()
@@ -2135,8 +2527,16 @@ class MainWindow(QMainWindow):
         if what == "show":
             if self.isMinimized():
                 self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+            if self._music is not None and self._music.mini is not None and self._music.mini.isVisible():
+                self._music_mini()
+                return
             self.raise_()
             self.activateWindow()
+        elif self._music_first and self._music is not None and self._music.player.now() is not None:
+            pl = self._music.player
+            {"play": lambda: pl.set_paused(False), "pause": lambda: pl.set_paused(True), "stop": lambda: pl.set_paused(True), "next": pl.next,
+             "previous": pl.previous, "forward": lambda: pl.jump(10), "rewind": lambda: pl.jump(-10)}.get(what, lambda: None)()
+            self._media_touch()
         elif what in ("next", "previous"):
             if QApplication.activeModalWidget() is None and self.mode == "source" and not self.act_editor.isChecked():
                 self.step_video(1 if what == "next" else -1)
@@ -2149,7 +2549,7 @@ class MainWindow(QMainWindow):
             if not self.still_card.isHidden():
                 self.still_card.yes.click()
                 return
-            if self.pages.currentIndex() == 0:
+            if self.pages.currentIndex() != 1:
                 if QApplication.activeModalWidget() is not None:
                     return
                 self.show_player(resume=False)
@@ -2172,6 +2572,10 @@ class MainWindow(QMainWindow):
         self._media_touch()
 
     def _on_media_seek(self, t: float):
+        if self._music_first and self._music is not None and self._music.player.now() is not None:
+            if not self._closing:
+                self._music.player.seek(max(0.0, t))
+            return
         if self.viewer.has_file and not self._closing:
             self.still.reset()
             self._seek_display(max(0.0, min(self._display_pos_dur()[1], t)))
@@ -2207,10 +2611,12 @@ class MainWindow(QMainWindow):
                 or any(d is not None and d.isVisible() for d in (self._eq_dialog, self._access_dialog, self._update_dialog, self._default_dialog))):
             return ""
         player = self.pages.currentIndex() == 1
+        if self._music_playing() and not (player and v.has_file and not v.paused and not v.eof):
+            return "music"
         if player and v.has_file and not v.paused and not v.eof:
-            return "playing"
+            return "music" if self._audio_only() else "playing"
         if player and self.source_path and not v.has_file and self._broken != self.source_path:
-            return ""  # still opening
+            return "opening"
         if self.upnext.active or not self.still_card.isHidden():
             return "idle"
         if self._after_black:
@@ -2221,6 +2627,63 @@ class MainWindow(QMainWindow):
                 return "idle"
             return "over" if over else "paused"
         return "idle" if over or not player else "paused"
+
+    def toggle_saver(self):
+        """Whenever it's wanted. A film waits meanwhile, music goes on."""
+        if self.saver.showing:
+            self.saver.end()
+            return
+        if self._saver_soon.isActive():
+            return
+        v = self.viewer
+        self._saver_paused = None
+        if v.has_file and not v.paused and not v.eof and not self._audio_only():
+            self._saver_paused = (self.mode, self.source_path)
+            v.set_paused(True)
+        self._saver_soon.start()
+
+    def _saver_now(self):
+        self.saver.begin(True)
+        if not self.saver.showing:
+            self._saver_woken()
+
+    _saver_full: tuple | None = None      # the screen saver has made the window fill the screen
+    _soft_full = False
+
+    def _saver_fill(self):
+        if self._saver_full is None and not self.isFullScreen():
+            self._saver_full = (self.isMaximized(),)
+            self._soft_full = True          # never the kind that makes a monitor go black
+            try:
+                self._enter_full()
+            finally:
+                self._soft_full = False
+
+    def _saver_unfill(self):
+        if self._saver_full is not None:
+            maxed, self._saver_full = self._saver_full[0], None
+            if self.isFullScreen():
+                self._exit_full(maxed)
+
+    def _saver_stage(self, asked: bool):
+        """The Stage is a screen saver already: only its controls are in front of it."""
+        p = self._music
+        if p is None or self.pages.currentIndex() != 2 or not p.isVisible():
+            return None
+        v = p.stack.currentWidget()
+        name = type(v).__name__
+        if name not in ("StageLook", "NowStage") or v.scene._scene is None:
+            return None
+        if not asked and name == "NowStage" and v.lyrics.isVisibleTo(v.scene) and p.player.lyrics.lines and self._music_playing():
+            return None         # they are being read
+        from .music.bare import Bare
+        return Bare(self, p, v)
+
+    def _saver_woken(self):
+        what, self._saver_paused = self._saver_paused, None
+        v = self.viewer
+        if what == (self.mode, self.source_path) and v.has_file and v.paused and not v.eof and not self._closing:
+            v.set_paused(False)
 
     def _saver_picture(self) -> QPixmap:
         """What the window shows, without the screen saver."""
@@ -2261,9 +2724,27 @@ class MainWindow(QMainWindow):
         a.setChecked(s.paused)
         a.setEnabled(s.on)
         a.triggered.connect(lambda on: s.set("paused", on))
+        a = m.addAction("Fill the whole screen")
+        a.setCheckable(True)
+        a.setChecked(s.fill)
+        a.triggered.connect(lambda on: s.set("fill", on))
+
+    def _fill_intro_menu(self, m: QMenu):
+        self._empty_menu(m)
+        group = QActionGroup(m)
+        for kind, label in (("short", "Short: the title"), ("long", "Long: the title and the world behind it"), ("off", "Off")):
+            a = m.addAction(label)
+            a.setCheckable(True)
+            a.setChecked(self.saver.intro_kind == kind)
+            a.setActionGroup(group)
+            a.triggered.connect(lambda _=False, k=kind: self.saver.set_intro(k))
         m.addSeparator()
-        a = m.addAction("Show it now", lambda: QTimer.singleShot(150, s.begin))
-        a.setEnabled(not (self.viewer.has_file and not self.viewer.paused and not self.viewer.eof))
+        m.addAction("Show it now", self._show_intro)
+
+    def _show_intro(self):
+        kind, self.saver.intro_kind = self.saver.intro_kind, self.saver.intro_kind if self.saver.intro_kind != "off" else "short"
+        self.saver.intro()
+        self.saver.intro_kind = kind
 
     # ---- above the other windows
     def _set_on_top(self, kind: str):
@@ -2322,7 +2803,7 @@ class MainWindow(QMainWindow):
 
     def _apply_access(self):
         a = self.access
-        self.movie.hide_after = access.HIDE_AFTER.get(a["hide"], 2.6)
+        self.movie.hide_after = access.HIDE_AFTER.get(a["hide"], 2.0)
         self.movie.skip = int(a["skip"])
         self.upnext.patience = a["patience"] if a["patience"] in ("normal", "long", "wait") else "normal"
         self.viewer.overlay.patience = 1.0 if a["patience"] == "normal" else 2.5
@@ -2546,6 +3027,8 @@ class MainWindow(QMainWindow):
 
     def _on_sleep_done(self):
         self._slept = True
+        if self._music_playing():
+            self._music.player.set_paused(True)
         self.stay_button.hide()
         self.viewer.set_paused(True)
         self._sleep_gain = 1.0
@@ -3365,6 +3848,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Open project", f"Could not open project:\n{e}")
             return
         self.show_player(resume=False)
+        if self.isFullScreen() and not self.movie.active:
+            self._leave_full()
         self.qs.setValue("project_dir", os.path.dirname(path))
         self.import_media([m for m in media if os.path.exists(m)])
         self.import_media([c.path for c in clips if os.path.exists(c.path)])
@@ -3583,6 +4068,9 @@ class MainWindow(QMainWindow):
             e.ignore()
             return
         self._closing = True
+        self.saver.end(True)
+        if self._music is not None:
+            self._music.shutdown()
         self.lists.save()
         self._step_timer.stop()
         self._place_timer.stop()
@@ -3590,8 +4078,12 @@ class MainWindow(QMainWindow):
         self.media_keys.blockSignals(True)  # nothing more from outside
         if self.movie.active:
             self.leave_movie()
-        if self.isFullScreen():
-            self.leave_fullscreen()
+        self._saver_unfill()
+        if self._music_full is not None:
+            maxed, self._music_full = self._music_full, None
+            self._exit_full(maxed)
+        elif self.isFullScreen():
+            self._leave_full()
         self.qs.setValue("geometry", self.saveGeometry())
         self.qs.setValue("split_main", self.main_split.saveState())
         self.qs.setValue("split_top", self.top_split.saveState())

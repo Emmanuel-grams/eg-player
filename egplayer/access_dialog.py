@@ -248,7 +248,7 @@ class AccessDialog(QDialog, Form):
         self._title("Skipping", "With the arrow keys and the buttons in movie mode.")
         self._choice("skip", (5, "5 s"), (10, "10 s"), (15, "15 s"), (30, "30 s"))
         self._title("Controls in movie mode stay")
-        self._choice("hide", ("normal", "2½ s"), ("5", "5 s"), ("10", "10 s"), ("always", "Always"))
+        self._choice("hide", ("normal", "2 s"), ("5", "5 s"), ("10", "10 s"), ("always", "Always"))
         self._title("Time to decide", "For \"Up next\" and for messages on the screen.")
         self._choice("patience", ("normal", "Normal"), ("long", "Longer"), ("wait", "Wait for me"))
         self._note("\"Wait for me\" never starts the next video by itself, not even from the queue.")

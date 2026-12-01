@@ -2,3 +2,4 @@ PySide6-Essentials>=6.7
 python-mpv>=1.0.7
 pyinstaller>=6.0
 ziglang>=0.15
+mutagen>=1.47

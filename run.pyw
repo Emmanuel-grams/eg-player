@@ -9,6 +9,11 @@ if "--scan-worker" in sys.argv[1:2]:  # the media browser's scanner process (egp
 
     sys.exit(worker_main())
 
+if "--music-scan" in sys.argv[1:2]:  # the music library's (egplayer/music/scan.py)
+    from egplayer.music.scan import worker_main
+
+    sys.exit(worker_main())
+
 if "--disc-check" in sys.argv[1:2] and len(sys.argv) == 4:  # tries a disc in a process of its own (egplayer/discs.py)
     from egplayer.discs import check_main
 

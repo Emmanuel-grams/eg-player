@@ -27,7 +27,7 @@ from PySide6.QtOpenGL import (QOpenGLBuffer, QOpenGLFramebufferObject, QOpenGLSh
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QApplication, QWidget
 
-from . import access, paths
+from . import access, paths, power
 
 LOOP = 72.0        # seconds
 BLACK = 0.85       # the picture fades to black
@@ -35,6 +35,7 @@ TITLE = 1.0        # the title begins
 SCENE = 3.15       # the title gives way to the scene
 ARRIVE = 10.0      # how long the camera takes from high above into the loop
 WAKE, SHOWS = 3.0, 2.35  # out: in all, and when the player begins to show
+INTRO_OUT, INTRO_OPENS, INTRO_TAKES = 2.30, .40, 1.15  # when the program starts: the title goes, its beam opens, and for how long
 RISEN, DIVE = 1.15, 1.35 # ... how long it takes up, and down into the middle
 HIGH = 19.0        # how high it goes
 TAU = 2 * math.pi
@@ -42,6 +43,7 @@ TAU = 2 * math.pi
 GL_FLOAT, GL_TRIANGLES, GL_DEPTH_TEST, GL_BLEND = 0x1406, 0x0004, 0x0B71, 0x0BE2
 GL_ONE, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_TEXTURE_2D = 1, 0x0302, 0x0303, 0x0DE1
 GL_COLOR_BUFFER_BIT, GL_DEPTH_BUFFER_BIT, GL_CULL_FACE, GL_FRONT, GL_BACK = 0x4000, 0x0100, 0x0B44, 0x0404, 0x0405
+GL_SCISSOR_TEST = 0x0C11
 
 # ------------------------------------------------------------------------------------------------ shaders
 _BOTH = """
@@ -52,6 +54,8 @@ uniform float CLEAR;       // 0 down there, 1 high above: the air is clearer
 uniform float WAKING;      // seconds since it was woken, or below 0
 uniform float LIT;         // at first only the middle is lit: how far out
 uniform vec2 SWELL;        // one strong wave of light: how far out it is, and how strong
+uniform float BANDS[16];   // music, the low ones first; nothing of it in the screen saver
+uniform float BASS;
 const float TAU = 6.28318530718;
 """
 _FRAG = """
@@ -134,11 +138,15 @@ uniform float RISE;
 varying vec3 v_wp, v_n;
 varying vec4 v_face;
 varying vec2 v_id;
+varying float v_band;
 void main() {
     float turns = floor(a_id.x * 3.0) + 2.0;
     float grow = smoothstep(a_id.x * 0.62, a_id.x * 0.62 + 0.38, RISE);
     vec3 p = a_pos;
     p.y += 0.20 * sin(TAU * (turns * P + a_id.x * 5.0)) - 11.0 * (1.0 - grow);  // they come up, and then go up and down a little
+    int band = int(mod(floor(a_id.x * 61.0), 16.0));
+    v_band = BANDS[band];
+    p.y += v_band * 1.5 + BASS * 0.20;
     v_wp = p; v_n = a_nrm; v_face = a_face; v_id = a_id;
     gl_Position = VP * vec4(p, 1.0);
 }
@@ -147,6 +155,7 @@ BOX_F = _LIT + """
 varying vec3 v_wp, v_n;
 varying vec4 v_face;
 varying vec2 v_id;
+varying float v_band;
 void main() {
     vec3 view = EYE - v_wp;
     float dist = length(view);
@@ -184,6 +193,7 @@ void main() {
     vec3 lamp = pick < 0.10 ? vec3(1.0, 0.45, 0.18) : pick < 0.20 ? vec3(0.28, 0.50, 1.0) : pick < 0.27 ? vec3(0.60, 0.36, 1.0) : pick < 0.33 ? vec3(0.25, 0.85, 0.95) : vec3(0.0);
     col += lamp * top * (exp(-c2 * c2 * 70.0) * 1.1 + exp(-c2 * c2 * 9.0) * 0.16) * (0.55 + 0.45 * sin(TAU * (floor(v_id.x * 5.0 + 4.0) * P + v_id.x * 11.0)));
     col += CLEAR * top * vec3(0.017, 0.027, 0.066);
+    col += v_band * v_band * (edge * vec3(0.30, 0.44, 0.95) + top * vec3(0.05, 0.08, 0.20)) + BASS * edge * vec3(0.16, 0.07, 0.02);
     // the waves
     float r = length(v_wp.xz), w = waves(r);
     col += w * (edge * vec3(0.26, 0.42, 0.95) + frame * vec3(0.16, 0.26, 0.60) + vec3(0.014, 0.024, 0.062) * (1.0 + top));
@@ -358,12 +368,12 @@ void main() {
     float a = TAU * (h + (mod(n, 2.0) < 0.5 ? 1.0 : -1.0) * P);
     float r = a_fog.y + 0.6 * sin(TAU * (2.0 * P + g));
     vec3 c = vec3(cos(a) * r, a_fog.z + 0.25 * sin(TAU * (3.0 * P + h)), sin(a) * r);
-    float size = a_fog.w;
+    float size = a_fog.w * (1.0 + 0.16 * BASS);
     // flat and wide down there, round from above
     vec3 up = mix(UP * 0.42, UP, CLEAR);
     float close = length(EYE - c);
     vec3 tone = mix(vec3(0.075, 0.105, 0.235), mix(vec3(0.095, 0.075, 0.215), vec3(0.060, 0.120, 0.215), step(0.5, g)), step(0.45, h));
-    v_c = vec4(tone, 0.42 * (0.75 + 0.25 * sin(TAU * (2.0 * P + g * 3.0))) * smoothstep(size * 0.45, size * 1.6 + 1.0, close) * SHOW
+    v_c = vec4(tone, 0.42 * (0.75 + 0.25 * sin(TAU * (2.0 * P + g * 3.0))) * smoothstep(size * 0.45, size * 1.6 + 1.0, close) * SHOW * (1.0 + 0.8 * BASS)
                * (1.0 - smoothstep(LIT - 2.0, LIT + 0.5, r)) * (1.0 - smoothstep(1.2, 2.1, WAKING)));
     v_xy = a_xy; v_seed = vec2(n * 3.7, n * 1.9);
     gl_Position = VP * vec4(c + (RIGHT * a_xy.x + up * a_xy.y) * size, 1.0);
@@ -510,7 +520,9 @@ void main() {
     float wave = sin(3.14159 * up) * sin(TAU * (216.0 + 18.0 * n) * P) + 0.5 * sin(TAU * up) * sin(TAU * (306.0 + 18.0 * n) * P);
     vec3 side = vec3(-sin(a), 0.0, cos(a));
     float over = max(0.0, up - 0.55) / 0.45;
-    vec3 c = foot * (1.0 + 0.55 * over * over) + vec3(0.0, up * 19.0 - 10.5, 0.0) + side * wave * min(stir, 1.0) * 0.10;
+    float tone = BANDS[int(n) * 2 + 1];
+    col += (ORBC[int(n)] * 0.8 + vec3(0.25, 0.30, 0.45)) * tone * 1.3;
+    vec3 c = foot * (1.0 + 0.55 * over * over) + vec3(0.0, up * 19.0 - 10.5, 0.0) + side * wave * (min(stir, 1.0) * 0.10 + tone * 0.34);
     v_side = a_s.z; v_up = up;
     v_c = col * SHOW * smoothstep(0.12, 0.85, length(EYE - c));
     gl_Position = VP * vec4(c + RIGHT * a_s.z * 0.050, 1.0);
@@ -828,9 +840,12 @@ class Scene:
         return QVector3D(math.cos(a) * r, y, math.sin(a) * r), at, wide
 
     def paint(self, w: int, h: int, p: float, arrive: float, rise: float, show: float, calm: bool, waking: float = -1.0,
-              since: float = 99.0):
+              since: float = 99.0, music: tuple | None = None, pose: tuple | None = None, tint: tuple | None = None,
+              lens: tuple | None = None):
+        """music: (16 levels 0..1, the bass, how far out a beat's wave is, how strong). pose: where the camera is instead, how it's
+        turned (a quaternion) and how much wider it sees. tint: (a colour, how much of the lights has it). lens: how much larger it's seen, and how far beside the middle"""
         gl, aspect = self.gl, w / max(1, h)
-        eye, at, wide = self.camera(p, arrive, calm, waking)
+        eye, at, wide = self.camera(p, arrive, calm, waking) if pose is None else pose
         clear = max(0.0, min(1.0, (eye.y() - 5.0) / 9.0))
         reach = 1e4 if calm else .6 + since * 4.4 + 9 * max(0.0, since - 2.8) ** 2  # at first only the middle is lit
         swell = QVector2D(0, 0)
@@ -838,10 +853,22 @@ class Scene:
             swell = QVector2D(17 * (1 - smooth((waking - .80) / 1.35)), 1.5 * ramp(waking, .75, 1.0) * (1 - ramp(waking, 2.0, 2.2)))
         elif since < 6 and not calm:  # a wave goes out and lights the field
             swell = QVector2D(max(0.0, reach - 1.7) if since < 3.2 else 12.4 + (since - 3.2) * 4.4, 1.7 * ramp(since, .1, .5) * (1 - ramp(since, 2.6, 4.6)))
+        if music is not None and music[3] > 0:
+            swell = QVector2D(music[2], music[3])
         view, proj = QMatrix4x4(), QMatrix4x4()
-        view.lookAt(eye, at, QVector3D(0, 1, 0))
+        if pose is None:
+            view.lookAt(eye, at, QVector3D(0, 1, 0))
+        else:
+            view.rotate(at.conjugated())
+            view.translate(eye * -1)
         fov = (46.0 if aspect >= 1 else 62.0) + wide
         proj.perspective(fov, aspect, .1, 120)
+        near, sx, sy = lens or (1.0, 0.0, 0.0)
+        if lens is not None:
+            m = QMatrix4x4()
+            m.translate(sx, sy, 0)
+            m.scale(near, near, 1)
+            proj = m * proj
         vp = proj * view
         right = QVector3D(view.row(0).toVector3D())
         up = QVector3D(view.row(1).toVector3D())
@@ -850,6 +877,8 @@ class Scene:
         orbs = [QVector3D(*orb(n, p, waking)) for n in range(7)]
         gathered = 1 - .45 * ramp(waking, 1.5, 2.2)
         cols = [QVector3D(*c) * (show * gathered) for c in COLOURS]
+        if tint is not None and tint[1] > 0:
+            cols = [c * (1 - tint[1] * (.55 + .06 * n)) + QVector3D(*tint[0]) * (tint[1] * (.55 + .06 * n) * max(.4, c.length())) for n, c in enumerate(cols)]
 
         def use(prog, lit=False):
             prog.bind()
@@ -863,6 +892,10 @@ class Scene:
             self._set(prog, "RIGHT", right)
             self._set(prog, "UP", up)
             self._set(prog, "SHOW", show)
+            if music is not None:
+                for i, x in enumerate(music[0]):
+                    self._set(prog, f"BANDS[{i}]", float(x))
+                self._set(prog, "BASS", float(music[1]))
             if lit:
                 for i in range(7):
                     self._set(prog, f"ORB[{i}]", orbs[i])
@@ -876,9 +909,9 @@ class Scene:
         gl.glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
         gl.glDepthMask(False)
         use(self.sky)
-        self._set(self.sky, "RIGHT", right * (t * aspect))
-        self._set(self.sky, "UP", up * t)
-        self._set(self.sky, "FWD", fwd)
+        self._set(self.sky, "RIGHT", right * (t * aspect / near))
+        self._set(self.sky, "UP", up * (t / near))
+        self._set(self.sky, "FWD", fwd - right * (t * aspect * sx / near) - up * (t * sy / near))
         self._draw(self.m_quad)
         gl.glEnable(GL_DEPTH_TEST)
         gl.glDepthMask(True)
@@ -1116,6 +1149,7 @@ class ScreenSaver(QOpenGLWidget):
     """Covers the whole window. start() goes from the picture to black, the title and the scene; stop() goes back."""
 
     ended = Signal()
+    dark = Signal()      # all is black, and nothing is seen of what happens behind it
     clock = staticmethod(time.perf_counter)
 
     def __init__(self, window: QWidget):
@@ -1143,6 +1177,12 @@ class ScreenSaver(QOpenGLWidget):
         self._tex: QOpenGLTexture | None = None
         self._tex_of = None
         self._t0 = self._stop_at = 0.0
+        self._skip = 0.0             # where it begins
+        self._awake0 = 0.0           # where it begins to end
+        self._hold = 0               # at the end it stays black until there's a picture: 1 it will, 2 it does, 3 it has
+        self._said = False
+        self.intro = False           # only the title, and then the window
+        self._out = INTRO_OUT        # when the title goes
         self._warm = 3
         self._slow = self._frames = 0
         self._last = 0.0
@@ -1151,12 +1191,15 @@ class ScreenSaver(QOpenGLWidget):
         self.hide()
 
     # ---- from outside
-    def start(self, picture: QPixmap, calm: bool = False):
+    def start(self, picture: QPixmap | None, calm: bool = False, intro: bool = False):
+        """Without a picture it begins with the title. intro: and after the title comes the window."""
         if self.on and not self._stop_at:
             return
-        self._before, self._after = self._image(picture), None
-        self.calm = calm
-        self._warm, self._stop_at = 3, 0.0
+        self._before, self._after = self._image(picture) if picture is not None else None, None
+        self.calm, self.intro, self._out = calm, intro, INTRO_OUT
+        self._said_window = False
+        self._skip = 0.0 if picture is not None else TITLE - .12
+        self._warm, self._stop_at, self._hold, self._said = 3, 0.0, 0, picture is None
         self._slow = self._frames = 0
         self.on = True
         self.setGeometry(self.parentWidget().rect())
@@ -1165,34 +1208,54 @@ class ScreenSaver(QOpenGLWidget):
         self._timer.start(33 if calm or _on_battery() else 16)
         self.update()
 
-    def stop(self, picture: QPixmap | None, quick: bool = False):
-        """Into the middle, then fades to this picture and goes. Without one it goes at once."""
+    def stop(self, picture: QPixmap | None, quick: bool = False, hold: bool = False):
+        """Into the middle, then fades to this picture and goes. Without one it goes at once; `hold`: the picture comes when all is dark."""
         if not self.on or self._stop_at:
             return
-        if picture is None or self._scene is None and not self.error:
+        if picture is None and not hold or self._scene is None and not self.error:
             self._gone()
             return
         now = self.clock()
-        self._after, self._stop_at, self._speed = self._image(picture), now, 2.2 if quick else 1.0
+        self._after, self._stop_at, self._speed = self._image(picture) if picture is not None else None, now, 2.2 if quick else 1.0
         self._dives = not self.calm and not self._warm and now - self._t0 > SCENE + 1.2 and not self.error
+        self._hold = int(hold)
+        self._awake0 = 0.0 if self._dives else SHOWS - (.42 if hold else 0.0)  # nothing to move through: it only fades
         self._timer.start(16)
+
+    def wait(self):
+        """The window had to do something while it was dark: the title begins now."""
+        self._t0 = self.clock() - BLACK
+        self._frames = 0
+
+    def skip(self):
+        """The title goes now."""
+        now = self.clock() - self._t0 - self._skip
+        if not self._warm and now < self._out:
+            self._out = max(now, .3)
+        else:
+            self._gone()
 
     def hurry(self):
         """Woken twice: straight to the player."""
-        if self._stop_at:
-            self._stop_at = min(self._stop_at, self.clock() - SHOWS / self._speed)
+        if self._stop_at and self._hold != 3:
+            self._stop_at = min(self._stop_at, self.clock() - (SHOWS - self._awake0 - (.1 if self._hold else 0.0)) / self._speed)
 
     def new_picture(self, picture: QPixmap):
-        if self._stop_at:
+        if self._stop_at or self.intro:
             self._after = self._image(picture)
+        if self._stop_at and self._hold:
+            self._hold, self._frames = 3, 0
+            self._stop_at = self.clock() - (SHOWS - self._awake0) / self._speed
 
     @staticmethod
     def _image(picture: QPixmap) -> QImage:
         return picture.toImage().convertToFormat(QImage.Format_RGBA8888)
 
     def _gone(self):
+        if not self.on:
+            return
         self._timer.stop()
-        self.on, self._stop_at = False, 0.0
+        self.on, self._stop_at, self.intro, self._hold = False, 0.0, False, 0
         self._before = self._after = None
         self.hide()
         self.ended.emit()
@@ -1225,12 +1288,23 @@ class ScreenSaver(QOpenGLWidget):
         now = self.clock()
         if self._warm:  # the first pictures take longer: the graphics driver gets ready
             self._warm -= 1
-            self._t0 = now
+            self._t0 = now - self._skip
         t = now - self._t0
-        awake = (now - self._stop_at) * self._speed if self._stop_at else 0.0
-        if not self._dives and awake:
-            awake += SHOWS  # nothing to move through: it only fades
-        if awake >= WAKE:
+        if self.intro:
+            self._paint_intro(t - self._skip)
+            return
+        if t >= BLACK and not self._said:
+            self._said = True
+            QTimer.singleShot(0, self.dark.emit)
+        awake = (now - self._stop_at) * self._speed + self._awake0 if self._stop_at else 0.0
+        if self._hold in (1, 2) and awake >= SHOWS:
+            if self._hold == 1:
+                self._hold = 2
+                QTimer.singleShot(0, self.dark.emit)
+            if awake > WAKE + 3.0:      # nobody has one
+                QTimer.singleShot(0, self._gone)
+            awake = SHOWS
+        elif awake >= WAKE:
             QTimer.singleShot(0, self._gone)
         if self._scene is None:
             self._paint_simple(t, awake)
@@ -1271,14 +1345,68 @@ class ScreenSaver(QOpenGLWidget):
             self._drop_texture()
         if TITLE <= t < SCENE + 2.2:
             self._title.paint(w, h, t - TITLE, t - SCENE, self.calm)
+        if awake and self._hold:
+            scene.black(smooth((awake - SHOWS + .42) / .40))
+        elif awake and self._dives:
+            scene.black(.90 * smooth((awake - SHOWS + .42) / .50))
         if awake and self._after is not None:
-            if self._dives:
-                scene.black(.90 * smooth((awake - SHOWS + .42) / .50))
             scene.paint_flat(self._picture(self._after).textureId(), smooth((awake - SHOWS) / (WAKE - SHOWS)))
         if self._tex is not None:
             self._tex.release()
         scene.flat.release()
         scene.solid()
+
+    def _paint_intro(self, t: float):
+        """The title; then the black opens from its beam of light, and the window is there."""
+        dpr = self.devicePixelRatioF()
+        w, h = max(1, round(self.width() * dpr)), max(1, round(self.height() * dpr))
+        if t > self._out - .42 and not self._said_window:      # while it hardly moves
+            self._said_window = True
+            QTimer.singleShot(0, self.dark.emit)
+        opens, takes = (.10, .60) if self.calm else (INTRO_OPENS, INTRO_TAKES)
+        out = t - self._out
+        if out > opens and self._after is None:     # the window isn't ready
+            self._out, out = t - opens, opens
+            if t > 9.0:
+                QTimer.singleShot(0, self._gone)
+        x = max(0.0, min(1.0, (out - opens) / takes))
+        if x >= 1:
+            QTimer.singleShot(0, self._gone)
+        scene = self._scene
+        tex = self._picture(self._after).textureId() if self._after is not None and scene is not None else 0
+        if scene is None:
+            self._paint_simple(t + self._skip if out <= 0 else min(t, SCENE - .1), SHOWS + x * (WAKE - SHOWS) if x else 0.0)
+            return
+        gl = scene.gl
+        gl.glViewport(0, 0, w, h)
+        gl.glClearColor(0, 0, 0, 1)
+        gl.glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
+        self._title.paint(w, h, t, out if out > 0 else -1.0, self.calm)
+        if x > 0 and tex:
+            if self.calm:
+                scene.paint_flat(tex, smooth(x))
+            else:
+                k = x * x * x * (x * (6 * x - 15) + 10)
+                half = max(1, round(w * .5 * k * 1.02))
+                gl.glEnable(GL_SCISSOR_TEST)
+                gl.glScissor(w // 2 - half, 0, 2 * half, h)
+                scene.paint_flat(tex, 1.0)
+                scene.black(.55 * (1 - smooth(x * 1.15)))
+                gl.glDisable(GL_SCISSOR_TEST)
+                edge, u = (1 - x) ** .7 * smooth(x / .10), min(w / 1500, h / 900)
+                scene.begin_parts()
+                for side in (-1, 1):
+                    at = side * 2 * half / w
+                    scene.draw_part(1, at, 0, 260 * u / w, 1.25, (.95, .45, .20), .20 * edge)
+                    scene.draw_part(1, at, 0, 120 * u / w, 1.10, (.40, .55, 1.0), .24 * edge)
+                    scene.draw_part(3, at, 0, 22 * u / w, 1.30, (.88, .92, 1.0), .95 * edge)
+                gl.glDisable(GL_BLEND)
+        if self._tex is not None:
+            self._tex.release()
+        scene.flat.release()
+        scene.solid()
+
+    _said_window = False
 
     def _picture(self, img: QImage) -> QOpenGLTexture:
         if self._tex_of is not img:
@@ -1348,6 +1476,9 @@ class ScreenSaver(QOpenGLWidget):
             p.setFont(f)
             p.setPen(QColor("#ffffff"))
             p.drawText(QRectF(0, H * .58, W, H * .18), Qt.AlignCenter, Title.NAME)
+        if awake and self._hold:
+            p.setOpacity(smooth((awake - SHOWS + .42) / .40))
+            p.fillRect(self.rect(), Qt.black)
         if awake and self._after is not None:
             p.setOpacity(smooth((awake - SHOWS) / (WAKE - SHOWS)))
             p.drawImage(QRectF(0, 0, W, H), self._after)
@@ -1366,22 +1497,37 @@ def idle_seconds() -> float:
 
 
 WAITS = (0.5, 1, 3, 5, 10)   # minutes
+INTROS = ("short", "long", "off")
+INTRO_WORLD = 4900           # ms until the long one opens into the window
 PAUSED_WAIT = 5.0            # minutes
 MOVIE_WAIT = 7.0             # seconds after the last film, in movie mode
 MOVIE_AGAIN = 20.0           # seconds without the mouse moving, once it was woken there
 
 
 class SaverControl(QObject):
-    """Watches for the moment. `state()` says what the player does: "playing", "paused", "idle" (nothing open, or it has ended),
-    "over" (the same in movie mode), or "" (not now)."""
+    """Watches for the moment. `state()` says what the player does: "playing", "music" (that plays), "opening", "paused", "idle"
+    (nothing open, or it has ended), "over" (the same in movie mode), or "" (not now)."""
 
+    woken = Signal()
+
+    BUSY = ("", "playing", "music", "opening")
+    MEDIA = {Qt.Key_VolumeUp, Qt.Key_VolumeDown, Qt.Key_VolumeMute, Qt.Key_MediaPlay, Qt.Key_MediaStop, Qt.Key_MediaPrevious, Qt.Key_MediaNext,
+             Qt.Key_MediaPause, Qt.Key_MediaTogglePlayPause}
     INPUT = {QEvent.KeyPress, QEvent.ShortcutOverride, QEvent.MouseButtonPress, QEvent.MouseButtonDblClick, QEvent.Wheel, QEvent.TouchBegin,
              QEvent.DragEnter, QEvent.ContextMenu, QEvent.TabletPress}
     AFTER = INPUT | {QEvent.KeyRelease, QEvent.MouseButtonRelease, QEvent.TouchEnd, QEvent.TouchUpdate}
 
-    def __init__(self, window: QWidget, qs, state, touched, snapshot, watched):
+    def __init__(self, window: QWidget, qs, state, touched, snapshot, watched, fill=lambda on: None, stage=lambda asked: None):
+        """fill(True): the window takes the whole screen. stage(asked): what makes the Stage its own screen saver, if that's what shows."""
         super().__init__(window)
         self.window, self.qs, self.state, self.touched, self.snapshot, self.watched = window, qs, state, touched, snapshot, watched
+        self.fill_window, self.stage = fill, stage
+        self.fill = bool(qs.value("saver/fill", True, type=bool))
+        self.intro_kind = str(qs.value("saver/intro", "short"))
+        if self.intro_kind not in INTROS:
+            self.intro_kind = "short"
+        self._fills = False
+        self.bare = None                    # the Stage, while it's without its controls
         self.on = bool(qs.value("saver/on", True, type=bool))
         self.paused = bool(qs.value("saver/paused", True, type=bool))
         self.wait = float(qs.value("saver/wait", 1.0, type=float))
@@ -1402,7 +1548,11 @@ class SaverControl(QObject):
 
     @property
     def showing(self) -> bool:
-        return self.saver is not None and self.saver.on
+        return self.bare is not None or self.saver is not None and self.saver.on
+
+    @property
+    def ending(self) -> bool:
+        return self.bare.ending if self.bare is not None else bool(self.saver is not None and self.saver._stop_at)
 
     def set(self, key: str, value):
         setattr(self, key, value)
@@ -1410,9 +1560,13 @@ class SaverControl(QObject):
         if key == "on" and not value:
             self.end()
 
+    def set_intro(self, kind: str):
+        self.intro_kind = kind
+        self.qs.setValue("saver/intro", kind)
+
     def due(self) -> bool:
         what, since = self._since
-        if not self.on or not what or what == "playing":
+        if not self.on or what in self.BUSY and not (what == "music" and self.stage(False) is not None):
             return False
         now = self.now()
         if what == "over":  # movie mode, and the films are over: whatever happens in other programs
@@ -1429,43 +1583,128 @@ class SaverControl(QObject):
         if what != self._since[0]:
             self._since = (what, self.now())
         if self.showing:
-            if what != self._began_in and what in ("", "playing"):  # a film, or a question
-                self.end(quick=True)
+            if what != self._began_in and what in self.BUSY and not (what == "opening" and self._began_in == "music") and not (
+                    what == "music" and self.bare is not None):
+                self.end(quick=True)  # a film, or a question; but one song may follow another
         elif self.due():
             self.begin()
 
-    def begin(self):
-        """Now."""
+    def begin(self, asked: bool = False):
+        """Now. Asked for, also while something plays (the window has paused a film; music goes on)."""
         w = self.window
-        if self.showing or not w.isVisible() or w.isMinimized() or self.state() == "playing":
+        if self.showing or not w.isVisible() or w.isMinimized():
+            return
+        stage = self.stage(asked)
+        if stage is None and not asked and self.state() in ("playing", "music"):
             return
         self._began_in = self.state()
-        if self.saver is None:
-            self.saver = ScreenSaver(w)
-            self.saver.ended.connect(self._ended)
-        self.saver.watched = self.watched()
+        # by itself only if it doesn't cover another program somebody looks at
+        self._fills = self.fill and not w.isFullScreen() and (asked or w.isActiveWindow())
         self._from = w.cursor().pos()
         self._quiet_until = self.now() + .6
-        self.saver.start(self.snapshot(), access.calm())
+        if stage is not None:
+            self.bare = stage
+            stage.ended.connect(self._ended)
+            stage.begin(self._fills)
+        else:
+            self._make()
+            self.saver.start(self.snapshot(), access.calm())
+        power.keep_awake("saver", system=True, display=True)  # neither the screen nor the PC goes to sleep meanwhile
         QApplication.instance().installEventFilter(self)
-        access.announce(self.saver, "Screen saver")
+        access.announce(w, "Screen saver")
+
+    def _make(self):
+        if self.saver is None:
+            self.saver = ScreenSaver(self.window)
+            self.saver.ended.connect(self._ended)
+            self.saver.dark.connect(self._dark)
+        self.saver.watched = self.watched()
+
+    def intro(self):
+        """When the program has started: its title, and then the window."""
+        if self.showing or self.intro_kind == "off":
+            return
+        self._make()
+        self._began_in = "idle"
+        self._fills = False
+        self._quiet_until = self.now()
+        self.saver.start(None, access.calm(), self.intro_kind == "short" or access.calm())
+        QApplication.instance().installEventFilter(self)
+        QTimer.singleShot(12000, self._intro_over)      # whatever may have happened to it
+        if not self.saver.intro:
+            QTimer.singleShot(INTRO_WORLD, self._intro_over)
+
+    def _intro_over(self):
+        if self.introducing and self.saver.on and not self.saver._stop_at:
+            self.saver._gone() if self.saver.intro else self.end()
+
+    @property
+    def introducing(self) -> bool:
+        """The program's title, not the screen saver."""
+        return self.saver is not None and self.saver.on and (self.saver.intro or self._quick_start)
+
+    @property
+    def _quick_start(self) -> bool:
+        return self.saver._skip > 0
+
+    def _dark(self):
+        """The saver is black."""
+        s = self.saver
+        if s.intro:
+            s.new_picture(self.snapshot())
+        elif s._stop_at:
+            if s._hold == 2:
+                self._unfill()
+                s.new_picture(self.snapshot())
+        elif self._fills:
+            self._from = self.window.cursor().pos()
+            self.fill_window(True)
+            s.setGeometry(self.window.rect())
+            s.raise_()
+            s.wait()
+
+    def _unfill(self):
+        if self._fills:
+            self._fills = False
+            self.fill_window(False)
+            if self.saver is not None and self.saver.on:
+                self.saver.setGeometry(self.window.rect())
 
     def end(self, at_once: bool = False, quick: bool = False):
         if not self.showing:
             return
+        if self.bare is not None:
+            if not self.bare.ending:
+                self._woken = self._ending = self.now()
+            self.bare.end(at_once)
+            return
         if at_once:
             self.saver._gone()
+            return
+        if self.saver.intro:
+            if quick:
+                self.saver._gone()
+            elif self.now() - self._ending > .25:
+                self._ending = self.now()
+                self.saver.skip()
             return
         if self.saver._stop_at:
             return
         self._woken = self._ending = self.now()
-        self.saver.stop(self.snapshot(), quick)
-        if quick:  # a film has begun: not the picture from before it
+        self.saver.stop(None if self._fills else self.snapshot(), quick, self._fills)
+        if quick and not self._fills:  # a film has begun: not the picture from before it
             QTimer.singleShot(220, self._fresh)
 
     def _fresh(self):
-        if self.showing and self.saver._stop_at:
+        if self.showing and self.bare is None and self.saver._stop_at:
             self.saver.new_picture(self.snapshot())
+
+    def left(self):
+        """The window shows something else now."""
+        if self.bare is not None:
+            self.end(True)
+        elif self._fills and self.showing:
+            self._unfill()
 
     def check(self):
         """Something about the player has changed: no need to wait for the next second."""
@@ -1473,34 +1712,53 @@ class SaverControl(QObject):
             self._tick()
 
     def _ended(self):
+        power.keep_awake("saver")
         QApplication.instance().removeEventFilter(self)
+        if self.bare is not None:
+            self.bare.ended.disconnect(self._ended)
+            self.bare = None
+            self._fills = False
+        self._unfill()
         self._woken = self.now()
+        self.woken.emit()
 
     def shutdown(self):
         self._timer.stop()
+        if self.bare is not None:
+            self.bare.end(True)
+        power.keep_awake("saver")
         QApplication.instance().removeEventFilter(self)
         if self.saver is not None:
             self.saver.shutdown()
+            self._unfill()
 
     def eventFilter(self, o, e):
         t = e.type()
         if o is self.window and self.showing:
             if t == QEvent.Resize:
-                self.saver.setGeometry(self.window.rect())
-                self.saver.raise_()
+                if self.bare is not None:
+                    self.bare.resized()
+                else:
+                    self.saver.setGeometry(self.window.rect())
+                    self.saver.raise_()
             elif t in (QEvent.Hide, QEvent.Close) or t == QEvent.WindowStateChange and self.window.isMinimized():
                 self.end(True)
                 return False
         if not self.showing:
             return False
         if t == QEvent.MouseMove:
-            if self.now() > self._quiet_until and (e.globalPosition().toPoint() - self._from).manhattanLength() > 14:
+            if not self.introducing and self.now() > self._quiet_until and (e.globalPosition().toPoint() - self._from).manhattanLength() > 14:
                 self.end()
             return True
+        if t in (QEvent.KeyPress, QEvent.KeyRelease, QEvent.ShortcutOverride) and e.key() in self.MEDIA:
+            return False  # louder, quieter, the next song: no reason to end it
+        if t in (QEvent.KeyPress, QEvent.ShortcutOverride) and e.isAutoRepeat() or t == QEvent.MouseButtonDblClick and self.now() < self._quiet_until:
+            e.accept()  # what brought it here is still being held down, or was clicked twice
+            return True
         if t in self.AFTER:
-            if t in self.INPUT and t != QEvent.ShortcutOverride or t == QEvent.ShortcutOverride and not self.saver._stop_at:
-                if self.saver._stop_at and self.now() - self._ending > .25:
-                    self.saver.hurry()
+            if t in self.INPUT and t != QEvent.ShortcutOverride or t == QEvent.ShortcutOverride and not self.ending:
+                if self.ending and self.now() - self._ending > .25:
+                    (self.bare or self.saver).hurry()
                 self.end()
             if t == QEvent.ShortcutOverride:
                 e.accept()

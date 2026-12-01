@@ -174,6 +174,7 @@ class MovieControls(QWidget):
     enhanceRequested = Signal()
     chaptersRequested = Signal(QPoint)
     miniRequested = Signal()
+    saverRequested = Signal()
     tracksRequested = Signal(QPoint)
     speedRequested = Signal(QPoint)
     fullscreenToggled = Signal()
@@ -211,7 +212,9 @@ class MovieControls(QWidget):
         self.hold = False          # a panel is open: the controls stay
         self.inset = 0             # width taken by the queue panel on the right
         self.still = False         # the "Up next" card shows: no title screen
-        self.hide_after = 2.6      # seconds without the mouse moving
+        self.hide_after = 2.0      # seconds without the mouse moving
+        self._hid_at = self._ended_at = 0.0
+        self._hidden_from = None   # where a click on empty space hid the controls
         self.skip = 10
         # motion
         self._alpha = 0.0
@@ -238,7 +241,7 @@ class MovieControls(QWidget):
         self._family = "Segoe UI Variable Display" if "Segoe UI Variable Display" in fams else "Segoe UI"
         self._spots: dict[str, QWidget] = {}
         for name in ("play", "back", "forward", "previous", "next", "volume", "slider", "bar", "speed", "chapters", "queue", "enhance",
-                     "tracks", "mini", "full", "exit"):
+                     "tracks", "saver", "mini", "full", "exit"):
             w = _Slide(self, name) if name in ("slider", "bar") else _Spot(self, name)
             self._spots[name] = w
         self._spots["slider"].setAccessibleName("Volume")
@@ -267,7 +270,7 @@ class MovieControls(QWidget):
                 "back": f"Back {self.skip} seconds", "forward": f"Forward {self.skip} seconds", "next": "Next video",
                 "previous": "Previous video", "volume": "Sound on" if self.muted else "Mute", "speed": "Speed, normal" if self.speed == 1 else f"Speed, {self.speed:g} times", "chapters": "Chapters",
                 "queue": f"Queue, {self.queued} videos" if self.queued else "Queue", "enhance": "Enhancements",
-                "tracks": "Sound and subtitles", "mini": "Full size" if self.compact else "Mini player",
+                "tracks": "Sound and subtitles", "mini": "Full size" if self.compact else "Mini player", "saver": "Screen saver",
                 "full": "Leave full screen" if self.window().isFullScreen() else "Full screen",
                 "bar": f"Position, {spoken_time(self.pos)} of {spoken_time(self.duration)}"}
 
@@ -372,8 +375,29 @@ class MovieControls(QWidget):
 
     # ---------------------------------------------------------------- animation
     def _visible_target(self) -> bool:
-        recent = time.monotonic() - self._last_move < self.hide_after
-        return recent or bool(self._drag) or self.hold or self.ended or self._hover not in ("", "bar-far") or bool(self.keyboard_at())
+        now = time.monotonic()
+        still = now - self._last_move  # also over a button: resting there isn't a reason to stay
+        if bool(self._drag) or self.hold or still < self.hide_after:
+            return True
+        if self._hid_at > max(self._last_move, self._ended_at):
+            return False
+        return self.ended and now - self._ended_at < max(4.0, self.hide_after) or bool(self.keyboard_at()) and still < max(10.0, self.hide_after)
+
+    def hide_controls(self, at: QPointF | None = None):
+        """At once. `at`: where the mouse is; a trembling hand there doesn't bring them back."""
+        now = time.monotonic()
+        self._hid_at, self._last_move, self._hidden_from = now, now - max(60.0, self.hide_after), at
+        self._hover, self._hover_x = "", None
+        self._run()
+        self.setCursor(Qt.BlankCursor)
+
+    def set_ended(self, ended: bool):
+        if ended and not self.ended:
+            self._ended_at = time.monotonic()
+        self.ended = ended
+
+    def _in_bottom(self, pos: QPointF) -> bool:
+        return pos.y() > self.height() - 150 * self._u()
 
     def _resting(self) -> bool:
         return (self.paused and not self.ended and not self.compact and not self.hold and not self._drag and not self.still
@@ -455,9 +479,9 @@ class MovieControls(QWidget):
         s, y = 54 * u, self.height() - 80 * u
         left = [n for n in ("play", "back", "forward", "previous", "next", "volume")
                 if not (n == "next" and not self.has_next) and not (n == "previous" and not self.has_previous)]
-        right = [n for n in ("full", "mini", "tracks", "enhance", "queue", "chapters", "speed") if n != "chapters" or self.ticks]
+        right = [n for n in ("full", "mini", "saver", "tracks", "enhance", "queue", "chapters", "speed") if n != "chapters" or self.ticks]
         room = self.width() - self.inset - 76 * u
-        for name in ("previous", "speed", "chapters", "mini", "enhance", "next", "queue", "back", "forward"):  # a small window has fewer
+        for name in ("saver", "previous", "speed", "chapters", "mini", "enhance", "next", "queue", "back", "forward"):  # a small window has fewer
             if (len(left) + len(right)) * (s + 8 * u) + 116 * u <= room:
                 break
             for side in (left, right):
@@ -546,7 +570,7 @@ class MovieControls(QWidget):
             glyph = {"play": "replay" if self.ended else "play" if self.paused else "pause", "next": "next", "previous": "previous",
                      "volume": "mute" if self.muted or not self.volume else "volume", "exit": "back", "queue": "playlist",
                      "full": "unfullscreen" if self.window().isFullScreen() else "fullscreen", "tracks": "cc",
-                     "enhance": "enhance", "chapters": "chapters", "mini": "fullscreen" if self.compact else "mini"}.get(name)
+                     "enhance": "enhance", "chapters": "chapters", "mini": "fullscreen" if self.compact else "mini", "saver": "saver"}.get(name)
             if name == "speed":
                 p.setFont(self._font(17 * u * grow, QFont.DemiBold))
                 p.setPen(QColor(255, 255, 255, 255 if hot else 225))
@@ -591,7 +615,7 @@ class MovieControls(QWidget):
             p.drawText(QRectF(W - 400 * u, 34 * u, 360 * u, 40 * u), Qt.AlignRight | Qt.AlignVCenter, self.sleep_text)
         # title in the middle
         left = max(r.right() for n, r in rects.items() if n in ("volume", "slider")) + 24 * u
-        right = min(r.left() for n, r in rects.items() if n in ("speed", "chapters", "queue", "enhance", "tracks", "mini", "full")) - 24 * u
+        right = min(r.left() for n, r in rects.items() if n in ("speed", "chapters", "queue", "enhance", "tracks", "saver", "mini", "full")) - 24 * u
         room = 2 * min(W / 2 - left, right - W / 2)
         if room > 120 * u:
             y = rects["play"].center().y()
@@ -818,6 +842,10 @@ class MovieControls(QWidget):
         first, self._last_pos = self._last_pos is None, pos
         if first:
             return
+        if self._hidden_from is not None:
+            if (pos - self._hidden_from).manhattanLength() < 16 and not self._drag:
+                return
+            self._hidden_from = None
         if time.monotonic() - self._last_move > 5:
             self.touched.emit()
         self._last_move = time.monotonic()
@@ -876,7 +904,12 @@ class MovieControls(QWidget):
         if e.button() != Qt.LeftButton:
             return
         was, self._drag = self._drag, ""
+        if not was and time.monotonic() - self._hid_at < 0.6:
+            return  # the end of a double click there
         hit = self._hit(e.position()) if self._alpha > 0.15 else ""
+        if was == "video" and not hit and not self.compact and self._alpha > 0.4 and self._in_bottom(e.position()):
+            self.hide_controls(e.position())  # a click on the empty space beside the controls
+            return
         self._last_move = time.monotonic()
         if was == "bar":
             self.scrubEnded.emit()
@@ -885,6 +918,8 @@ class MovieControls(QWidget):
             self.playToggled.emit()
         elif was == hit:
             self._click(hit)
+            if not self.compact and self.hide_after < 3:  # they've done what they were shown for
+                self._last_move -= 0.5
         self._run()
 
     def _click(self, name: str):
@@ -892,11 +927,13 @@ class MovieControls(QWidget):
         {"play": self.playToggled.emit, "back": lambda: self.skipRequested.emit(-self.skip),
          "forward": lambda: self.skipRequested.emit(self.skip),
          "next": self.nextRequested.emit, "previous": self.previousRequested.emit, "volume": self.muteToggled.emit, "exit": self.backRequested.emit,
-         "enhance": self.enhanceRequested.emit, "mini": self.miniRequested.emit, "chapters": lambda: self.chaptersRequested.emit(at),
+         "enhance": self.enhanceRequested.emit, "mini": self.miniRequested.emit, "saver": self.saverRequested.emit, "chapters": lambda: self.chaptersRequested.emit(at),
          "queue": self.queueRequested.emit, "full": self.fullscreenToggled.emit,
          "tracks": lambda: self.tracksRequested.emit(at), "speed": lambda: self.speedRequested.emit(at)}.get(name, lambda: None)()
 
     def mouseDoubleClickEvent(self, e):
+        if time.monotonic() - self._hid_at < 0.6:
+            return  # the first of the two clicks has hidden the controls
         hit = self._hit(e.position()) if self._alpha > 0.15 else ""
         if e.button() == Qt.LeftButton and self.compact and not hit:
             self.miniRequested.emit()

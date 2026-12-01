@@ -64,6 +64,15 @@ def looks_like_video(path: str) -> bool:
     return (b[0] == b[188] == 0x47) or (b[4] == b[196] == 0x47) or b[:4] == b"\0\0\1\xba"
 
 
+def is_program(folder: str, entries) -> bool:
+    exe = dll = 0
+    for e in entries:
+        end = e.name[-4:].lower()
+        exe += end == ".exe"
+        dll += end == ".dll"
+    return bool(exe) and dll >= 2 and os.path.basename(folder).lower() not in PERSONAL
+
+
 class Scan:
     def __init__(self, job: dict, emit):
         self.exts = set(job["exts"])
@@ -127,13 +136,7 @@ class Scan:
                 pass
 
     def _is_program(self, folder, entries):
-        exe = dll = 0
-        for e in entries:
-            end = e.name[-4:].lower()
-            exe += end == ".exe"
-            dll += end == ".dll"
-        return (exe and dll >= 2 and os.path.normcase(folder) not in self.roots
-                and os.path.basename(folder).lower() not in PERSONAL)
+        return os.path.normcase(folder) not in self.roots and is_program(folder, entries)
 
     def _entry(self, e, whole, subs, skip_here):
         name = e.name

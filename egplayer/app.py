@@ -88,6 +88,8 @@ def main() -> int:
 
     files = [sources.clean_link(a) if sources.is_link(a) else os.path.abspath(a) for a in sys.argv[1:] if not a.startswith("-")]
     w = MainWindow(files)
+    if not files and not any(a.startswith("--") for a in sys.argv[1:]):     # on its own: with its title
+        w.saver.intro()
     w.show()
     if "--make-default" in sys.argv[1:]:  # the installer's "Make Lyrelight the default" checkbox
         QTimer.singleShot(800, lambda: w.show_default_dialog(auto=True))

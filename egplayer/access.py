@@ -36,7 +36,7 @@ CAPTION_PRESETS: dict[str, dict] = {
     "yellow": {"sub_style": "box", "sub_color": "#FFE34D", "sub_back_opacity": 100, "sub_bold": True},
     "large": {"sub_style": "box", "sub_back_opacity": 85, "sub_bold": True, "sub_scale": 160},
 }
-HIDE_AFTER = {"normal": 2.6, "5": 5.0, "10": 10.0, "always": 1e9}
+HIDE_AFTER = {"normal": 2.0, "5": 5.0, "10": 10.0, "always": 1e9}
 
 
 # ------------------------------------------------------------------------------------------- what Windows asks for

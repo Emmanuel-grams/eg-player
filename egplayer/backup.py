@@ -33,8 +33,16 @@ _PLAIN: dict[str, tuple[type, tuple | None]] = {
     "hwdec": (str, ("auto-safe", "auto-copy-safe", "no")), "quality": (str, ("high", "balanced", "fast")),
     "view/on_top": (str, ("off", "playing", "always")), "eq/on": (bool, None), "eq/headroom": (bool, None),
     "saver/on": (bool, None), "saver/paused": (bool, None), "saver/wait": (float, saver.WAITS),
+    "saver/fill": (bool, None), "saver/intro": (str, saver.INTROS),
+    "music/volume": (float, (0.0, 1.0)), "music/level": (str, ("off", "auto", "song", "album")), "music/preamp": (float, (-12.0, 12.0)),
+    "music/balance": (float, (-1.0, 1.0)), "music/mono": (int, (0, 1, 2)), "music/crossfeed": (float, (0.0, 1.0)),
+    "music/crossfade": (float, (0.0, 12.0)), "music/repeat": (str, ("off", "all", "one")), "music/shuffle": (bool, None),
+    "music/look": (int, (0, 1, 2)), "music/now": (int, (-1, 0, 1, 2)), "music/cover": (int, (90, 300)),
+    "music/fx_on": (bool, None), "music/fx_match": (bool, None), "music/map": (str, ("genre", "folder")), "music/whole_pc": (bool, None), "music/leave": (bool, None),
+    "music/order": (str, ("added", "title", "artist", "year", "played", "random")),
 }
 _LISTS = ("library/folders", "recent")
+PLACES = ("library/", "music/folders", "music/whole_pc", "music/leave")    # where the media browser and the Music tab look
 _NOT = ("enhance/device",)  # this PC's loudspeakers
 
 
@@ -127,6 +135,27 @@ def clean_setting(key: str, value) -> object | None:
     if key == "eq/bands":
         bands = equalizer.Equalizer._read(value if isinstance(value, str) else json.dumps(value))
         return json.dumps(bands) if bands else None
+    if key in ("music/fx", "music/fx_sets", "music/fx_fav"):
+        from .music import enhance as musicfx
+        if key == "music/fx_fav":
+            good = [k for k in str(value).split(",") if k in musicfx.BY_KEY]
+            return ",".join(good) or None
+        one = lambda items: [{k: v for k, v in x.data().items() if k != "file"} for x in musicfx.read_list(items)]  # without files: they're opened
+        if key == "music/fx":
+            return json.dumps(one(value), ensure_ascii=False) if one(value) else None
+        try:
+            sets = json.loads(value) if isinstance(value, str) else value
+            good = {str(n)[:60]: one(i) for n, i in list(sets.items())[:60] if str(n).isprintable() and one(i)}
+        except (ValueError, TypeError, AttributeError, RecursionError):
+            return None
+        return json.dumps(good, ensure_ascii=False) if good else None
+    if key == "music/folders":  # read as soon as they're set: not on other computers, which would be told who's asking
+        try:
+            found = json.loads(value) if isinstance(value, str) else value
+        except (ValueError, RecursionError):
+            return None
+        good = [p for p in _path_list(found, False)[0] if sources.is_file(p)] if isinstance(found, list) else []
+        return json.dumps(good[:200], ensure_ascii=False) if good else None
     if key == "eq/own":
         try:
             own = json.loads(value) if isinstance(value, str) else value
@@ -215,7 +244,7 @@ def read(path: str) -> Backup:
 def apply(b: Backup, qs, positions: Positions, lists, queue, what: set[str]) -> None:
     """what: "settings", "folders", "positions", "lists", "queue". Places and lists are added to what's there."""
     for key, value in b.settings.items():
-        if ("folders" if key.startswith("library/") else "settings") in what:
+        if ("folders" if key.startswith(PLACES) else "settings") in what:
             if key == "recent":
                 have = qs.value("recent", []) or []
                 have = [have] if isinstance(have, str) else list(have)
