@@ -9,7 +9,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
-from . import access, enhance, equalizer, sources
+from . import access, enhance, equalizer, saver, sources
 from .positions import KEEP, Position, Positions, norm
 
 KIND = "Lyrelight settings"
@@ -32,6 +32,7 @@ _PLAIN: dict[str, tuple[type, tuple | None]] = {
     "browser/sort": (str, ("newest", "name", "largest", "longest", "oldest")), "fullscreen/kind": (str, ("borderless", "exclusive")),
     "hwdec": (str, ("auto-safe", "auto-copy-safe", "no")), "quality": (str, ("high", "balanced", "fast")),
     "view/on_top": (str, ("off", "playing", "always")), "eq/on": (bool, None), "eq/headroom": (bool, None),
+    "saver/on": (bool, None), "saver/paused": (bool, None), "saver/wait": (float, saver.WAITS),
 }
 _LISTS = ("library/folders", "recent")
 _NOT = ("enhance/device",)  # this PC's loudspeakers

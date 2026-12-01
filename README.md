@@ -14,10 +14,10 @@ Until version 1.4 it was called EG Player.
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/preview.png">
-    <img src="docs/preview.webp" width="900" alt="A short film of Lyrelight: the media browser, the player frame by frame, movie mode, enhancements, the equalizer, the editor, and high contrast">
+    <img src="docs/preview.webp" width="900" alt="A short film of Lyrelight: the media browser, the player frame by frame, movie mode, enhancements, the equalizer, the editor, high contrast, and the screen saver">
   </picture>
   <br>
-  <sub>The player itself, 48 seconds. <a href="https://github.com/Emmanuel-grams/lyrelight/raw/main/docs/preview.mp4">Download the sharper film (MP4, 2.5 MB)</a>. The videos in it were painted for it.</sub>
+  <sub>The player itself, one minute. <a href="https://github.com/Emmanuel-grams/lyrelight/raw/main/docs/preview.mp4">Download the sharper film (MP4, 7 MB)</a>. The videos in it were painted for it.</sub>
 </p>
 
 - **Plays almost any video:** MP4, MKV, MOV, AVI, WebM, WMV, FLV, TS/M2TS, MPG, VOB, MXF, 3GP, OGV
@@ -33,6 +33,7 @@ Until version 1.4 it was called EG Player.
 - **Video queue:** line up videos in the media browser or the player; they play back to back.
 - **Favourites and a watch list**, playlist files (M3U, PLS, XSPF), web links, DVDs and Blu-rays without copy protection.
 - **Equalizer** (`Shift+E`) with ten bands and 622 presets, always on top, settings backup.
+- **Screen saver:** when nothing plays, and in movie mode when the queue has run out.
 - **Enhancements** (`E`): night mode, clearer voices, picture looks, smooth gradients, ambient glow, skipping intros and
   credits, a sleep timer, a mini player and more. All of it off until you choose it.
 - **Accessibility** (`Ctrl+U`): larger text and buttons, high contrast, caption styles, colour vision filters, mono
@@ -277,6 +278,23 @@ interlaced videos.
   you choose from one. A file can't change where updates come from or where things are saved, and can't add folders on other
   computers.
 
+## Screen saver
+
+When nothing plays, the picture fades to black and the icon comes together with Lyrelight's name. Then a wave of light goes out
+over a field of glass pillars, seen from high above, that come up without an end out of an abyss full of fog. Seven strings of
+light rise from its middle, lights and cubes, some solid and some of glass, float between the pillars, and the camera winds down
+into it. It's a 72-second loop without a seam. The pillars near the middle are the videos you watched lately, taller the longer. To wake up, the camera goes up again, the
+lights gather and lead it down into the abyss, and the player fades back in.
+
+- It starts after a minute without mouse or keyboard when no video is open or the video has ended, also over the media browser,
+  and after five minutes of pause. Any key, click or movement ends it and does nothing else; a second one hurries it.
+- **Movie mode:** it follows a few seconds after the last film, when the queue has run out. *Up next* and *Are you still
+  watching?* come first.
+- Never while a video plays or opens, over the editor, a dialog or a menu, in the mini player, or once the sleep timer has
+  stopped a film. The screen may turn off as usual meanwhile.
+- *View → Screen saver* turns it off, sets the time (30 seconds to 10 minutes) and shows it at once. With less movement set in
+  Windows or under *Accessibility*, it fades in and the camera stands still.
+
 ## Accessibility
 
 *Tools → Accessibility…* or `Ctrl+U`. Everything there works in the whole player, at once, and stays.
@@ -389,6 +407,7 @@ egplayer/
   segments.py      intros and credits, by chapters or audio fingerprints
   comfort.py       dimmed monitors, sleep timer, skip buttons, "still watching?", the kept queue
   mediakeys.py     Windows' media controls and media keys
+  saver.py         the screen saver: its scene (OpenGL), the transition, when it starts
   equalizer.py     the sound equalizer and its window; eqpresets.py: its presets (written by tools/make_eq_presets.py)
   sources.py       web links and playlist files; what can be played besides files
   discs.py         DVDs and Blu-rays: recognising, refusing protected ones, trying them in a process of their own

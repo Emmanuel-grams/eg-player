@@ -2,6 +2,7 @@
 
     assets/egplayer.ico / .svg / .png               the icon (dark)
     assets/egplayer-light.ico / .svg / .png         the same on orange, for Windows' light mode
+    assets/title-*.png                              its parts, for the screen saver's title
 
 Run it only when the design changes; the results are committed, so a normal build doesn't need it. The
 artwork uses SVG filters, so Microsoft Edge (or Chrome) renders it, headless.
@@ -132,8 +133,11 @@ class Svg:
             + '<feMerge>' + "".join(f'<feMergeNode in="{n}"/>' for n in ("sa", "sb", "SourceGraphic", "lo", "hi")) + '</feMerge>')
 
 
-def draw(size, light=False, uid="a"):
-    """SVG source of the icon as it should look at this size."""
+PARTS = ("tile", "right", "left", "head")
+
+
+def draw(size, light=False, uid="a", parts=PARTS):
+    """SVG source of the icon as it should look at this size. Without some of its parts: the others, on nothing."""
     s = Svg(uid)
     small = SMALL.get(size)
     u = 256 / size
@@ -167,19 +171,24 @@ def draw(size, light=False, uid="a"):
         b += (f'<path d="{head}" fill="{s.linear([(0, "#3a3a41"), (1, "#17171a")], 128, top, 128, bot)}" '
               f'{filt("#000", .35, .4, .4, "#7a1a00", d=.7, sdy=3, sblur=4)}/>')
     else:
-        b += f'<path d="{tile}" fill="{s.linear([(0, "#3a3a41"), (.45, "#222226"), (1, "#131315")], 128, 10, 128, 246)}"/>'
-        b += f'<path d="{tile}" fill="{s.radial([(0, "#fff", .10), (1, "#fff", 0)], 96, 0, 190)}"/>'
+        if "tile" in parts:
+            b += f'<path d="{tile}" fill="{s.linear([(0, "#3a3a41"), (.45, "#222226"), (1, "#131315")], 128, 10, 128, 246)}"/>'
+            b += f'<path d="{tile}" fill="{s.radial([(0, "#fff", .10), (1, "#fff", 0)], 96, 0, 190)}"/>'
         rim = s.linear([(0, "#fff", .62), (.35, "#fff", .16), (.65, "#fff", .10), (1, "#fff", .34)] if not small else
                        [(0, "#fff", .5), (.4, "#fff", .22), (.7, "#fff", .18), (1, "#fff", .34)], 40, 10, 216, 246)
-        if fx:
+        if fx and "tile" in parts:
             b += f'<ellipse cx="112" cy="134" rx="62" ry="66" fill="#ff6a2b" opacity=".30" filter="{s.blur(26)}"/>'
         grey = [(0, "#8d8d98"), (1, "#5a5a64")] if not small else [(0, "#a0a0ab"), (1, "#74747f")]
-        b += f'<path d="{right}" fill="{s.linear(grey, 128, 70, 128, 190)}" {filt("#000", .35, .45, .45)}/>'
-        b += (f'<path d="{left}" fill="{s.linear([(0, "#ffb070"), (.45, "#ff7a3d"), (1, "#ee4a1c")], 90, y1, 150, y2)}" '
-              f'{filt("#8a1e00", .75, .55, .5)}/>')
-        b += (f'<path d="{head}" fill="{s.linear([(0, "#fff"), (1, "#c4c4cd" if not small else "#dcdce2")], 128, top, 128, bot)}" '
-              f'{filt("#5c5c68", .9, .5, .55, d=.7, sdy=3, sblur=4)}/>')
-    b += f'<path d="{tile}" fill="none" stroke="{rim}" stroke-width="{f(max(6, 2 * u * (.75 if size > 24 else .9)))}"/>'
+        if "right" in parts:
+            b += f'<path d="{right}" fill="{s.linear(grey, 128, 70, 128, 190)}" {filt("#000", .35, .45, .45)}/>'
+        if "left" in parts:
+            b += (f'<path d="{left}" fill="{s.linear([(0, "#ffb070"), (.45, "#ff7a3d"), (1, "#ee4a1c")], 90, y1, 150, y2)}" '
+                  f'{filt("#8a1e00", .75, .55, .5)}/>')
+        if "head" in parts:
+            b += (f'<path d="{head}" fill="{s.linear([(0, "#fff"), (1, "#c4c4cd" if not small else "#dcdce2")], 128, top, 128, bot)}" '
+                  f'{filt("#5c5c68", .9, .5, .55, d=.7, sdy=3, sblur=4)}/>')
+    if "tile" in parts:
+        b += f'<path d="{tile}" fill="none" stroke="{rim}" stroke-width="{f(max(6, 2 * u * (.75 if size > 24 else .9)))}"/>'
     clip = s.clip(f'<path d="{tile}"/>')
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 256 256">'
             f'<defs>{s.defs}</defs><g clip-path="{clip}">{b}</g></svg>')
@@ -237,7 +246,10 @@ def main():
     QGuiApplication.instance() or QGuiApplication(["draw_icon", "-platform", "offscreen"])
     jobs = {(light, n): (draw(n, light, f"{'l' if light else 'd'}{n}_"), n)
             for light in (False, True) for n in SIZES + (512,)}
+    jobs |= {part: (draw(512, False, f"p{part}_", (part,)), 512) for part in PARTS}
     images = render(jobs)
+    for part in PARTS:
+        images[part].save(str(ASSETS / f"title-{part}.png"))
     for light in (False, True):
         name = "egplayer-light" if light else "egplayer"
         write_ico(ASSETS / f"{name}.ico", [images[light, n] for n in SIZES])

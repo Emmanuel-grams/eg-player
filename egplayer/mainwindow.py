@@ -9,14 +9,14 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QLocale, QPoint, QProcess, QSettings, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QPixmap
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QPainter, QPixmap
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QDialog, QFileDialog, QInputDialog, QLabel, QMainWindow,
                                QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSplitter, QStackedWidget, QTabBar,
                                QToolButton, QVBoxLayout, QWidget)
 
 import time
 
-from . import access, backup, captions, discs, fileassoc, fullscreen, paths, power, sources, theme, updater
+from . import access, backup, captions, discs, fileassoc, fullscreen, paths, power, saver, sources, theme, updater
 from .access import Access, Speaker
 from .access_dialog import AccessDialog
 from .backup_dialog import RestoreDialog
@@ -38,6 +38,7 @@ from .mpvwidget import MpvWidget
 from .panels import Inspector, MediaPool
 from .playqueue import PlayQueue, QueuePanel
 from .positions import Positions, norm
+from .saver import SaverControl
 from .segments import SegmentFinder, from_chapters
 from .project import Clip, History, Timeline, fmt_timecode, frame_of, load_project, save_project
 from .timeline import TimelinePanel
@@ -308,6 +309,9 @@ class MainWindow(QMainWindow):
         self._pos_timer.start()
         self._pos_disk = time.monotonic()
 
+        self.saver = SaverControl(self, self.qs, self._saver_state, lambda: self.movie._last_move if self.movie.active else 0.0,
+                                  self._saver_picture, self._saver_watched)
+        self._slept = False  # the sleep timer has stopped the film
         self._build_actions()
         self._connect()
         self._restore_ui()
@@ -514,6 +518,8 @@ class MainWindow(QMainWindow):
             a.setChecked(self.qs.value("view/on_top", "off") == key)
             a.triggered.connect(lambda _=False, k=key: self._set_on_top(k))
             g_top.addAction(a)
+        sv = m.addMenu("&Screen saver")
+        sv.aboutToShow.connect(lambda: self._fill_saver_menu(sv))
         fm = m.addMenu("F&ull screen type")
         g0 = QActionGroup(self)
         kind = self._fullscreen_kind()
@@ -666,6 +672,8 @@ class MainWindow(QMainWindow):
         v.fileEnded.connect(self._on_file_ended)
         v.eofChanged.connect(self._on_eof)
         v.tracksChanged.connect(self._update_cc)
+        for sig in (v.pauseChanged, v.eofChanged, v.fileLoaded, self.pages.currentChanged):
+            sig.connect(lambda *_: self.saver.check())
         for sig in (v.pauseChanged, v.fileLoaded, v.videoParamsChanged):
             sig.connect(self._update_awake)
         for sig in (v.pauseChanged, v.eofChanged, v.fileLoaded, self.pages.currentChanged):
@@ -1323,6 +1331,8 @@ class MainWindow(QMainWindow):
         self.transport.lbl_time.setText(txt)
 
     def _on_pause(self, paused: bool):
+        if not paused:
+            self._slept = False
         self.transport.set_playing(not paused and self.viewer.has_file)
         self.movie.set_paused(paused)
         if paused:
@@ -2189,6 +2199,72 @@ class MainWindow(QMainWindow):
         d.raise_()
         d.activateWindow()
 
+    # ---- the screen saver
+    def _saver_state(self) -> str:
+        v, app = self.viewer, QApplication.instance()
+        if (self._closing or self._updating or self._mini.active or self._slept or self.act_editor.isChecked() or self.mode != "source"
+                or app.activeModalWidget() is not None or app.activePopupWidget() is not None
+                or any(d is not None and d.isVisible() for d in (self._eq_dialog, self._access_dialog, self._update_dialog, self._default_dialog))):
+            return ""
+        player = self.pages.currentIndex() == 1
+        if player and v.has_file and not v.paused and not v.eof:
+            return "playing"
+        if player and self.source_path and not v.has_file and self._broken != self.source_path:
+            return ""  # still opening
+        if self.upnext.active or not self.still_card.isHidden():
+            return "idle"
+        if self._after_black:
+            return ""
+        over = not v.has_file or v.eof
+        if self.movie.active:
+            if self.tracks.isVisible() or self.qpanel.is_open or self.epanel.is_open:
+                return "idle"
+            return "over" if over else "paused"
+        return "idle" if over or not player else "paused"
+
+    def _saver_picture(self) -> QPixmap:
+        """What the window shows, without the screen saver."""
+        dpr = self.devicePixelRatioF()
+        pm = QPixmap(self.size() * dpr)
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.black)
+        p = QPainter(pm)
+        for c in self.children():
+            if isinstance(c, QWidget) and not c.isWindow() and not c.isHidden() and c is not self.saver.saver:
+                p.drawPixmap(c.pos(), c.grab())
+        p.end()
+        return pm
+
+    def _saver_watched(self) -> list[float]:
+        """How much of each video was watched lately, 0 to 1 for nothing to two hours."""
+        last = sorted(self.positions.items.values(), key=lambda x: -x.when)[:60]
+        return [max(.12, min(1.0, (x.duration if x.done else x.pos) / 7200)) for x in last]
+
+    def _fill_saver_menu(self, m: QMenu):
+        s = self.saver
+        self._empty_menu(m)
+        a = m.addAction("Start by itself when nothing plays")
+        a.setCheckable(True)
+        a.setChecked(s.on)
+        a.triggered.connect(lambda on: s.set("on", on))
+        w = m.addMenu("Start after")
+        w.setEnabled(s.on)
+        group = QActionGroup(w)
+        for minutes in saver.WAITS:
+            a = w.addAction("30 seconds" if minutes < 1 else "1 minute" if minutes == 1 else f"{minutes:.0f} minutes")
+            a.setCheckable(True)
+            a.setChecked(s.wait == minutes)
+            a.setActionGroup(group)
+            a.triggered.connect(lambda _=False, x=float(minutes): s.set("wait", x))
+        a = m.addAction(f"Also after {saver.PAUSED_WAIT:.0f} minutes of pause")
+        a.setCheckable(True)
+        a.setChecked(s.paused)
+        a.setEnabled(s.on)
+        a.triggered.connect(lambda on: s.set("paused", on))
+        m.addSeparator()
+        a = m.addAction("Show it now", lambda: QTimer.singleShot(150, s.begin))
+        a.setEnabled(not (self.viewer.has_file and not self.viewer.paused and not self.viewer.eof))
+
     # ---- above the other windows
     def _set_on_top(self, kind: str):
         self.qs.setValue("view/on_top", kind)
@@ -2469,6 +2545,7 @@ class MainWindow(QMainWindow):
         self._apply_audio()
 
     def _on_sleep_done(self):
+        self._slept = True
         self.stay_button.hide()
         self.viewer.set_paused(True)
         self._sleep_gain = 1.0
@@ -3509,6 +3586,7 @@ class MainWindow(QMainWindow):
         self.lists.save()
         self._step_timer.stop()
         self._place_timer.stop()
+        self.saver.shutdown()
         self.media_keys.blockSignals(True)  # nothing more from outside
         if self.movie.active:
             self.leave_movie()
