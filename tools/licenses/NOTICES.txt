@@ -1,5 +1,5 @@
 Lyrelight is free software under the GNU General Public License, version 3 (LICENSE.txt in the program's folder).
-Its source: https://github.com/Emmanuel-grams/eg-player
+Its source: https://github.com/Emmanuel-grams/lyrelight
 
 It is made with, and comes with, the work of others:
 

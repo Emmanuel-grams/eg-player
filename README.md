@@ -17,7 +17,7 @@ Until version 1.4 it was called EG Player.
     <img src="docs/preview.webp" width="900" alt="A short film of Lyrelight: the media browser, the player frame by frame, movie mode, enhancements, the equalizer, the editor, and high contrast">
   </picture>
   <br>
-  <sub>The player itself, 47 seconds. <a href="https://github.com/Emmanuel-grams/eg-player/raw/main/docs/preview.mp4">Download the sharper film (MP4, 2 MB)</a>. The videos in it were painted for it.</sub>
+  <sub>The player itself, 48 seconds. <a href="https://github.com/Emmanuel-grams/lyrelight/raw/main/docs/preview.mp4">Download the sharper film (MP4, 2.5 MB)</a>. The videos in it were painted for it.</sub>
 </p>
 
 - **Plays almost any video:** MP4, MKV, MOV, AVI, WebM, WMV, FLV, TS/M2TS, MPG, VOB, MXF, 3GP, OGV
@@ -87,7 +87,7 @@ Until version 1.4 it was called EG Player.
 ## Installing
 
 Download `Lyrelight-Setup-<version>.exe` from the
-[latest release](https://github.com/Emmanuel-grams/eg-player/releases/latest) and run it. The
+[latest release](https://github.com/Emmanuel-grams/lyrelight/releases/latest) and run it. The
 installer isn't code-signed, so Windows SmartScreen may show "Windows protected your PC" the first
 time: click **More info → Run anyway**. The installer:
 
@@ -117,12 +117,12 @@ then Lyrelight closes, updates and starts again by itself. *Help → Check for u
 dialog.
 
 Updates come from this repository's
-[GitHub Releases](https://github.com/Emmanuel-grams/eg-player/releases), so every PC with Lyrelight
+[GitHub Releases](https://github.com/Emmanuel-grams/lyrelight/releases), so every PC with Lyrelight
 installed gets them. The **update source** can be changed in that dialog:
 
 | Source | Example |
 |---|---|
-| A GitHub repository | `Emmanuel-grams/eg-player` (the default). Uses the latest Release's `Lyrelight-Setup-<ver>.exe` |
+| A GitHub repository | `Emmanuel-grams/lyrelight` (the default). Uses the latest Release's `Lyrelight-Setup-<ver>.exe` |
 | A folder (local or network share) | `D:\Claude Code\EG-Videoplayer\releases`, or any folder `release.ps1` wrote |
 | A URL to a manifest | `https://example.com/lyrelight/latest.json` |
 
@@ -158,8 +158,8 @@ signed in (`gh auth login --web`) with push access to the repository. Add `-Loca
 ## Running from source
 
 ```powershell
-git clone https://github.com/Emmanuel-grams/eg-player.git
-cd eg-player
+git clone https://github.com/Emmanuel-grams/lyrelight.git
+cd lyrelight
 powershell -ExecutionPolicy Bypass -File setup.ps1 -InstallerTools  # venv, libmpv, FFmpeg, whisper.cpp, Inno Setup, gh, git
 .venv\Scripts\pythonw.exe run.pyw [video file]
 powershell -ExecutionPolicy Bypass -File build.ps1                  # just dist\Lyrelight\Lyrelight.exe

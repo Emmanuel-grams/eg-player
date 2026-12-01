@@ -9,7 +9,7 @@
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File release.ps1 -Version 1.2.0 -Notes "What changed"
 #   ... -LocalOnly                          # build into releases\ only, publish nothing
-#   ... -UpdateSource "yourname/eg-player"  # bake a different default update source into the app
+#   ... -UpdateSource "yourname/lyrelight"  # bake a different default update source into the app
 #
 # Every installed copy checks the update source when it starts and offers the new version.
 param(

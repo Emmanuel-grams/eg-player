@@ -3,4 +3,4 @@ __version__ = "1.5.0"
 
 # Where "Check for updates" looks by default. Can be changed in the app (Help > Check for updates).
 # Accepts a GitHub repository ("owner/repo"), a URL to latest.json, or a folder with the installers.
-DEFAULT_UPDATE_SOURCE = r"Emmanuel-grams/eg-player"
+DEFAULT_UPDATE_SOURCE = r"Emmanuel-grams/lyrelight"
