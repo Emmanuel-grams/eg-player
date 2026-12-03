@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBo
 from .. import access, media, motion, paths, slidepanel, theme
 from ..corner import FULL, WINDOW, CornerButton
 from . import db, engine, radio, scan, shuffles, tags
-from . import analysis, automix, remaster
+from . import analysis, automix, enhance, remaster, stems
 from .analysis import Analyzer
 from .covers import Covers
 from .looks import Browse, LibraryLook, MiniQueue, StageLook, StudioLook
@@ -63,6 +63,7 @@ class MusicPage(QWidget):
     scanChanged = Signal()            # what a scan is doing
     discoverChanged = Signal()        # songs were worked out, or working them out was started or stopped
     remasterChanged = Signal()        # what Remaster does with the song playing
+    stemsChanged = Signal()           # how the song playing stands with its stems (split, being split...)
     traitsFound = Signal(str, int)    # a song's tempo, key and likeness were worked out
     _scanned = Signal(int, object)
     _opened = Signal(int, object, bool)
@@ -95,6 +96,15 @@ class MusicPage(QWidget):
         self.remaster_scan.allowed = self._may_discover
         self.remaster_scan.ready.connect(self._on_remastered)
         self.player.remaster_for = self.remaster_for
+        # Stems: the song playing and the next split as the Stems enhancements want them, and played from their stems
+        self.stems_rules = stems.read_rules(str(qs.value("music/stems_rules", "") or ""))
+        self.splitter = stems.Splitter(self.stems_rules, self)
+        self.splitter.ready.connect(self._on_split)
+        self.splitter.progress.connect(self._on_split_progress)
+        self._split_shown = -1
+        self._stems_timer = QTimer(self, singleShot=True, interval=150, timeout=self._stems_song)   # a knob turned: once
+        self.player.fx.applied = self._stems_timer.start
+        self.player.stems_for = self.stems_for
         self._discover_timer = QTimer(self, interval=15000, timeout=self.analyzer.poke)
         self._discover_timer.timeout.connect(self.remaster_scan.poke)
         self._discover_timer.start()
@@ -464,6 +474,7 @@ class MusicPage(QWidget):
         self._closing_lib = True
         self.analyzer.shutdown()
         self.remaster_scan.shutdown()
+        self.splitter.shutdown()
         self.covers.shutdown()
         for v in self.views.values():
             s = getattr(v, "scene", None)
@@ -881,6 +892,7 @@ class MusicPage(QWidget):
                 if self.remaster_wanted() and self.lib.remastered(n.path, n.sub) is None:
                     self.remaster_scan.want(n.path, n.sub, n.begin, n.finish, n.duration, False)
         self._remaster_song()
+        self._stems_song()
         self.player.waveChanged.emit()
         self.stateChanged.emit()
 
@@ -935,6 +947,86 @@ class MusicPage(QWidget):
         r = self.player.now()
         if r is not None and (r.path, r.sub) == (path, sub):
             self._remaster_song()
+
+    # ------------------------------------------------------------------ Stems
+    def stem_gains(self, heard: bool = True) -> list[float] | None:
+        """How loud each part of a song plays (drums, bass, the rest, vocals), or None: songs play as they are. `heard`: as
+        they're heard now (not while the enhancements are held off to compare); otherwise as they're set."""
+        f = self.player.fx
+        items = f.active() if heard else [x for x in f.items if x.on] if f.on else []
+        return enhance.stem_gains(items) if stems.available() else None
+
+    def stems_for(self, row):
+        """(file, pan) when a song plays from its stems now, or None: for playing it, or exporting it"""
+        g = self.stem_gains()
+        if g is None or row is None:
+            return None
+        f = stems.cached(row.path, getattr(row, "sub", 0) or 0, getattr(row, "begin", 0.0) or 0.0, getattr(row, "finish", 0.0) or 0.0)
+        return (f, stems.pan(g)) if f else None
+
+    def _next_row(self):
+        at = self.player.queue.following()
+        return self.player.queue.items[at] if 0 <= at < len(self.player.queue.items) else None
+
+    def _stems_song(self):
+        """What's on changed, or the song, or stems were split: the song playing and the next play from their stems or not,
+        and those that want them and haven't got them are split (the one playing first)"""
+        self._stems_timer.stop()
+        p = self.player
+        g = self.stem_gains(False)
+        want = []
+        for i, r in enumerate((p.now(), self._next_row())):
+            if r is None or (i and r is p.now()):
+                continue
+            p._stems(r)
+            if g is not None and p.playing and (i == 0 or self.stems_rules["ahead"][0]) and not stems.have(r.path, r.sub or 0, r.begin or 0.0, r.finish or 0.0):
+                want.append(stems.Want(r.path, r.sub or 0, r.begin or 0.0, r.finish or 0.0, r.duration or 0.0))
+        self.splitter.want(want)
+        self.stemsChanged.emit()
+
+    def _on_split(self, path, sub, file):
+        self._split_shown = -1
+        if any(r is not None and (r.path, r.sub or 0) == (path, sub) for r in (self.player.now(), self._next_row())):
+            self._stems_song()
+        else:
+            self.stemsChanged.emit()
+
+    def _on_split_progress(self, path, sub, done):
+        if int(done * 100) != self._split_shown:
+            self._split_shown = int(done * 100)
+            self.stemsChanged.emit()
+
+    def stems_now(self) -> str:
+        """How the song playing stands with its stems, in words (for the enhancements)"""
+        if not stems.available():
+            return "Stems aren't part of this copy of Lyrelight."
+        r = self.player.now()
+        if r is None:
+            return "Each song is split as it plays."
+        if self.stem_gains(False) is None:
+            return "Nothing is set louder or softer: the song plays as it is."
+        key = (r.path, r.sub or 0)
+        if stems.have(r.path, r.sub or 0, r.begin or 0.0, r.finish or 0.0):
+            return "Playing from its stems."
+        if self.splitter.busy_with(*key):
+            return f"Splitting this song… {int(self.splitter.done * 100)} %. Until then it plays as it is."
+        if key in self.splitter.failed:
+            return self.splitter.failed[key]
+        if self.splitter.waiting(*key):
+            return "Waiting to be split. Until then it plays as it is."
+        return "It plays as it is."
+
+    def set_stems_rules(self, rules: dict):
+        self.stems_rules.clear()
+        self.stems_rules.update(rules)      # the splitter has this very dict
+        self.qs.setValue("music/stems_rules", stems.rules_text(self.stems_rules))
+        self.splitter.failed.clear()
+        self._stems_song()
+
+    def forget_stems(self) -> int:
+        """All stems kept go, but those of the song playing and the next; returns how many"""
+        keep = {f for f in (self.stems_for(r) for r in (self.player.now(), self._next_row())) if f}
+        return stems.forget_all({f for f, _ in keep})
 
     # ------------------------------------------------------------------ song radio
     def space(self) -> radio.Space:

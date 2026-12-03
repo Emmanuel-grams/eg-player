@@ -1,0 +1,38 @@
+Stems (the Stems enhancements) use the following, each under the MIT License except Eigen:
+
+  Demucs, its Hybrid Transformer model and its weights          https://github.com/facebookresearch/demucs
+      Copyright (c) Meta Platforms, Inc. and affiliates
+  demucs.cpp (inside egstem.exe and egstem-avx2.exe)            https://github.com/sevagh/demucs.cpp
+      Copyright (c) 2023 Sevag H
+      Lyrelight's copy (commit 4edae497a114de1ccb17ac9b4a2b8fc0144714d7) is changed to work faster; it is in
+      Lyrelight's source, shell\demucs.
+  Eigen (inside egstem.exe and egstem-avx2.exe)                 https://gitlab.com/libeigen/eigen
+      Mozilla Public License 2.0, with some code under the BSD and Apache 2.0 licences (licenses\Eigen.txt in
+      Lyrelight's folder). Its source is at that address, commit dd8c71e62852b2fe429edb6682ac91fd1c578a26.
+
+The weights (ggml-model-htdemucs-4s-f16.bin) are Meta's htdemucs weights, published with Demucs
+(https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/), as converted for demucs.cpp:
+https://huggingface.co/datasets/Retrobear/demucs.cpp, commit 8f58ac0491bbea657275bcd3e38af1ab3a27bfc9,
+SHA-256 72b17c42d308982ddb5069bc3bf48b81a5aac4cb6516e4366c0fa7cef6df0064.
+
+Songs are split on this PC; nothing is sent anywhere.
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

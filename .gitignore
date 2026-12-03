@@ -5,6 +5,8 @@ __pycache__/
 
 # Downloaded by setup.ps1 (libmpv + FFmpeg, ~300 MB)
 bin/
+# Downloaded by setup.ps1 to compile with, not part of Lyrelight (Eigen)
+deps/
 
 # Build output (build.ps1 / release.ps1)
 build/

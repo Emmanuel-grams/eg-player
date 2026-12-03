@@ -2,6 +2,8 @@
 #   - creates .venv (Python 3.10+) and installs PySide6-Essentials, python-mpv, PyInstaller
 #   - downloads libmpv (shinchiro/mpv-winbuild-cmake), FFmpeg (BtbN/FFmpeg-Builds, GPL shared) and, for automatic
 #     captions, whisper.cpp (ggml-org) with the Silero speech detector into .\bin
+#   - for stems, Eigen (into .\deps, to compile egstem with) and the Demucs weights (into .\bin\stems), then compiles
+#     egstem (tools\build_egstem.ps1)
 #   - with -InstallerTools: installs Inno Setup 7, GitHub CLI and Git for the current user (used by release.ps1)
 # Usage:  powershell -ExecutionPolicy Bypass -File setup.ps1 [-InstallerTools]
 param([switch]$InstallerTools)
@@ -76,6 +78,30 @@ try {
             Copy-Item -Destination "$bin\whisper" -Force
         Copy-Item "$tmp\silero.bin" "$bin\whisper" -Force
     }
+    # stems: both pinned, like whisper's
+    if (-not (Test-Path "$root\deps\eigen\Eigen\Dense")) {
+        Write-Host "Downloading Eigen (to compile the stem separator; it isn't part of Lyrelight)..."
+        $url = "https://gitlab.com/libeigen/eigen/-/archive/dd8c71e62852b2fe429edb6682ac91fd1c578a26/eigen-dd8c71e62852b2fe429edb6682ac91fd1c578a26.zip"
+        Invoke-WebRequest $url -OutFile "$tmp\eigen.zip" -UseBasicParsing
+        if ((Get-FileHash "$tmp\eigen.zip" -Algorithm SHA256).Hash -ne "177004DCEE991D6D654F33B1C87EEC30BC7672CE298194ACABF13C58335FF530") {
+            throw "Eigen failed its SHA-256 check"
+        }
+        Expand-Archive "$tmp\eigen.zip" -DestinationPath "$tmp\eigen" -Force
+        $top = (Get-ChildItem "$tmp\eigen" -Directory | Select-Object -First 1).FullName
+        New-Item -ItemType Directory -Force "$root\deps\eigen" | Out-Null
+        Copy-Item "$top\Eigen", "$top\unsupported", "$top\COPYING.*" "$root\deps\eigen" -Recurse -Force
+    }
+    if (-not (Test-Path "$bin\stems\ggml-model-htdemucs-4s-f16.bin")) {
+        Write-Host "Downloading the Demucs weights (stems, 84 MB)..."
+        # Meta's htdemucs, as converted for demucs.cpp (MIT)
+        $url = "https://huggingface.co/datasets/Retrobear/demucs.cpp/resolve/8f58ac0491bbea657275bcd3e38af1ab3a27bfc9/ggml-model-htdemucs-4s-f16.bin"
+        Invoke-WebRequest $url -OutFile "$tmp\htdemucs.bin" -UseBasicParsing
+        if ((Get-FileHash "$tmp\htdemucs.bin" -Algorithm SHA256).Hash -ne "72B17C42D308982DDB5069BC3BF48B81A5AAC4CB6516E4366C0FA7CEF6DF0064") {
+            throw "The Demucs weights failed their SHA-256 check"
+        }
+        New-Item -ItemType Directory -Force "$bin\stems" | Out-Null
+        Copy-Item "$tmp\htdemucs.bin" "$bin\stems\ggml-model-htdemucs-4s-f16.bin" -Force
+    }
     $haveIscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
                   "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ }
     if ($InstallerTools -and -not $haveIscc) {
@@ -115,4 +141,5 @@ try {
 } finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
+& "$root\tools\build_egstem.ps1"
 Write-Host "Done. Start with:  .venv\Scripts\pythonw.exe run.pyw   (or run build.ps1 for Lyrelight.exe)"

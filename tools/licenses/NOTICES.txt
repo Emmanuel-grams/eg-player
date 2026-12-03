@@ -40,6 +40,15 @@ mingw-w64 runtime (inside shell\EGThumbs-*.dll and bin\egmedia.dll, which are Ly
 whisper.cpp, Silero VAD and the Whisper models
     MIT License (bin\whisper\LICENSES.txt).
 
+Demucs, its htdemucs weights and demucs.cpp (bin\stems)
+    MIT License (bin\stems\LICENSES.txt, which also says where the weights come from).
+    Source: https://github.com/facebookresearch/demucs, https://github.com/sevagh/demucs.cpp; Lyrelight's faster copy
+    of demucs.cpp is in its own source, shell\demucs.
+
+Eigen (inside bin\stems\egstem*.exe)
+    Mozilla Public License 2.0, with some code under the BSD and Apache 2.0 licences (Eigen.txt here).
+    Source: https://gitlab.com/libeigen/eigen, commit dd8c71e62852b2fe429edb6682ac91fd1c578a26.
+
 Steinberg ASIO SDK (two of its headers, inside bin\egaudio.dll, which is Lyrelight's own)
     Used under the GNU General Public License, version 3, one of the two licences Steinberg offers it under
     (Steinberg-ASIO-SDK.txt here). ASIO is a trademark and software of Steinberg Media Technologies GmbH, which has

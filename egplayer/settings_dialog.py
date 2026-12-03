@@ -573,6 +573,27 @@ class SettingsDialog(QDialog, AccessPages, Form):
                 got["rm_" + r.key] = (lambda k=r.key: int(round(rules()[k][1])), lambda v, k=r.key: put_rule(k, 1, v))
             return got
 
+        def stemming():
+            """Stems: the rules (the music page keeps them)"""
+            from .music import stems
+
+            def rules():
+                return w._music.stems_rules if w._music is not None else stems.read_rules(str(qs.value("music/stems_rules", "") or ""))
+
+            def put_rule(key, i, v):
+                r = dict(rules())
+                on, value = r[key]
+                r[key] = (bool(v), value) if i == 0 else (on, float(v))
+                if w._music is not None:
+                    w._music.set_stems_rules(r)
+                else:
+                    qs.setValue("music/stems_rules", stems.rules_text(r))
+            got = {}
+            for r in stems.RULES:
+                got["st_" + r.key + "_on"] = (lambda k=r.key: rules()[k][0], lambda v, k=r.key: put_rule(k, 0, v))
+                got["st_" + r.key] = (lambda k=r.key: int(round(rules()[k][1])), lambda v, k=r.key: put_rule(k, 1, v))
+            return got
+
         def by(v):
             p = w._music
             if p is not None and "look2" in p.views:
@@ -607,6 +628,7 @@ class SettingsDialog(QDialog, AccessPages, Form):
             "tags_forget_days": (lambda: int(qs.value("tags/forget_days", 90, type=int)), lambda v: qs.setValue("tags/forget_days", int(v))),
             "online_mb": (lambda: qs.value("online/mb_on", False, type=bool), lambda v: qs.setValue("online/mb_on", bool(v))),
             **remastering(),
+            **stemming(),
         }))
         self._out_get, self._out_put = kept("output", "", str)
         self._asio_get = {k: kept(k, d, int) for k, d in (("asio_left", 0), ("asio_right", 1), ("asio_buffer", 0))}
@@ -766,6 +788,32 @@ class SettingsDialog(QDialog, AccessPages, Form):
         for r in RULES:
             self._linked(self._check("rm_" + r.key + "_on", r.name, r.text),
                          self._slider("rm_" + r.key, "From", int(r.low), int(r.high), units.get(r.unit, ""), max(1, int(r.step))))
+        from .music import stems
+        self._title("Stems", "The Stems enhancements (in the enhancements, under Stems: Stems, No vocals, Vocals alone, No drums, "
+                             "No bass) split each song into vocals, drums, bass and the rest with Demucs, on this PC, and play each "
+                             "as loud as they're set. A song is split once and its stems are kept: a 4-minute song takes about a "
+                             "minute with half the processor, and 1 GB of memory meanwhile. Until its stems are there, a song plays "
+                             "as it is.")
+        units = {"min": " min", "GB": " GB", "threads": ""}
+        for r in stems.RULES:
+            if r.unit == "":
+                self._check("st_" + r.key + "_on", r.name, r.text)
+            elif r.switch:
+                self._linked(self._check("st_" + r.key + "_on", r.name, r.text),
+                             self._slider("st_" + r.key, "Up to", int(r.low), int(r.high), units.get(r.unit, ""), max(1, int(r.step))))
+            else:
+                self._box.addSpacing(5)
+                self._note(f"{r.name}: {r.text[0].lower()}{r.text[1:]}")
+                self._slider("st_" + r.key, "Threads", int(r.low), int(r.high), units.get(r.unit, ""), max(1, int(r.step)))
+        self.stems_state = QLabel("")
+        self.stems_state.setWordWrap(True)
+        self.stems_state.setAccessibleName("Stems kept")
+        self._box.addSpacing(4)
+        self._box.addWidget(self.stems_state)
+        self._button(("Stems enhancements…", self._music_fx), ("Forget the stems kept…", self._forget_stems))
+        self._stems_shown()
+        if w._music is not None:
+            w._music.stemsChanged.connect(self._stems_shown)
         from .music.enhance import ALL as every
         self._title("Sound enhancements", f"{len(every)} of them, in sets. Also with E on the Music tab.")
         self._button(("Sound enhancements…", self._music_fx), ("Equalizer…", w.show_equalizer),
@@ -895,6 +943,32 @@ class SettingsDialog(QDialog, AccessPages, Form):
                 b.setEnabled(m.discover_now or done < songs)
         except RuntimeError:
             pass
+
+    def _stems_shown(self):
+        from .music import stems
+        try:
+            if not stems.available():
+                self.stems_state.setText("Stems aren't part of this copy of Lyrelight.")
+                return
+            n, size = stems.kept()
+            self.stems_state.setText(f"Kept: the stems of {n:,} song{'s' if n != 1 else ''}, {size / 1024 ** 2:,.0f} MB." if n else
+                                     "No stems are kept yet.")
+        except RuntimeError:
+            pass
+
+    def _forget_stems(self):
+        from .music import stems
+        n, size = stems.kept()
+        if not n:
+            self._stems_shown()
+            return
+        if QMessageBox.question(self, "Forget the stems kept",
+                                f"Forget the stems of {n:,} song{'s' if n != 1 else ''} ({size / 1024 ** 2:,.0f} MB)? A song is split "
+                                "again when its stems are wanted. Those of the song playing and the next stay.") != QMessageBox.Yes:
+            return
+        m = self.w._music
+        m.forget_stems() if m is not None else stems.forget_all()
+        self._stems_shown()
 
     def _music_places(self):
         qs, p = self.w.qs, self.w._music

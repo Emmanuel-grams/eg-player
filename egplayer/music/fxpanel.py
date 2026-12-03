@@ -213,11 +213,12 @@ class Card(QFrame):
             l.addLayout(row)
             self.knobs.append((k, v))
         self.found = None
-        if key == fx.REMASTER:   # what it found in the song playing, and does about it
+        if key == fx.REMASTER or key in fx.STEM_KEYS:   # what it found in the song playing, or how its stems stand
             self.found = QLabel("")
             self.found.setWordWrap(True)
             self.found.setProperty("dim", True)
-            self.found.setAccessibleName("What Remaster does with this song")
+            self.found.setAccessibleName("What Remaster does with this song" if key == fx.REMASTER else
+                                         "How this song stands with its stems")
             l.addWidget(self.found)
         self.file = None
         if e.file:
@@ -248,12 +249,15 @@ class Card(QFrame):
             v.setText(k.s.text(y))
         if self.summary is not None:
             self.summary.setText(fx.summary(self.key, vals))
-        if self.found is not None:
-            self.found.setText(self.panel.remaster_words())
+        self.refresh_found()
         if self.file is not None:
             name = x.file.replace("/", "\\").rpartition("\\")[2] if x is not None and x.file else ""
             self.file.setText(name or "Choose a file…")
             self.file.setEnabled(x is not None)
+
+    def refresh_found(self):
+        if self.found is not None:
+            self.found.setText(self.panel.remaster_words() if self.key == fx.REMASTER else self.panel.stems_words(self.key))
 
 
 class FxPanel(slidepanel.SlidePanel):
@@ -405,6 +409,7 @@ class FxPanel(slidepanel.SlidePanel):
         self.fx.changed.connect(self.refresh)
         self.fx.tuned.connect(self._tuned)
         page.remasterChanged.connect(self._remastered)
+        page.stemsChanged.connect(self._stems_changed)
         self.fill()
         self.show_tab(0)
         access.make_keyboard(self)
@@ -418,6 +423,17 @@ class FxPanel(slidepanel.SlidePanel):
             return "Off."
         from .remaster import summary
         return summary(found, p)
+
+    def stems_words(self, key: str) -> str:
+        x = self.fx.get(key)
+        if self.player.now() is not None and (x is None or not x.on or not self.fx.on):
+            return "Off."
+        return self.page.stems_now()
+
+    def _stems_changed(self):
+        for c in [getattr(self, "card", None)] + list(getattr(self, "cards", {}).values()):
+            if c is not None and c.key in fx.STEM_KEYS:
+                c.refresh_found()
 
     def _remastered(self):
         for c in [getattr(self, "card", None)] + list(getattr(self, "cards", {}).values()):

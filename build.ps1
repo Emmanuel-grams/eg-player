@@ -26,6 +26,9 @@ try {
     & $py -m ziglang cc -target x86_64-windows-gnu -O2 -Wall -s -shared -o "$root\build\egmedia.dll" `
         "$root\shell\egmedia.c" "$root\build\egmedia.rc" -lole32 -luser32
     if ($LASTEXITCODE -ne 0) { throw "compiling egmedia.dll failed - run setup.ps1 to install ziglang" }
+    # the stem separator (does nothing when it's up to date)
+    & "$root\tools\build_egstem.ps1"
+    if (-not (Test-Path "$root\bin\stems\ggml-model-htdemucs-4s-f16.bin")) { throw "bin\stems missing - run setup.ps1 first." }
     Copy-Item "$root\bin\*" "$out\bin" -Recurse -Force
     Copy-Item "$root\build\egmedia.dll" "$out\bin" -Force
     # the sound engine for music
@@ -44,6 +47,7 @@ try {
         Copy-Item $src "$out\bin\whisper" -Force
     }
     Copy-Item "$root\tools\whisper-licenses.txt" "$out\bin\whisper\LICENSES.txt" -Force
+    Copy-Item "$root\tools\stems-licenses.txt" "$out\bin\stems\LICENSES.txt" -Force
     # Explorer thumbnail DLL (C, compiled with Zig). The version in its name lets an update install a new
     # one while Explorer still has the old one loaded.
     New-Item -ItemType Directory -Force "$out\shell" | Out-Null
@@ -57,6 +61,9 @@ try {
     $site = "$root\.venv\Lib\site-packages"
     New-Item -ItemType Directory -Force "$out\licenses" | Out-Null
     Copy-Item "$root\tools\licenses\*" "$out\licenses" -Force
+    # Eigen is under the MPL 2.0, with some code under the BSD and Apache licences in it
+    (("README", "MPL2", "BSD", "APACHE") | ForEach-Object { Get-Content -Raw "$root\deps\eigen\COPYING.$_" }) -join "`r`n`r`n" |
+        Set-Content "$out\licenses\Eigen.txt" -Encoding UTF8
     $pyhome = & $py -c "import sys; print(sys.base_prefix)"
     $texts = @{ "python.txt" = "$pyhome\LICENSE.txt"; "mingw-w64.txt" = "$site\ziglang\lib\libc\mingw\COPYING"
                 "python-mpv-GPL.txt" = "$site\python_mpv-*.dist-info\licenses\LICENSE.GPL"

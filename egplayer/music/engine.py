@@ -173,6 +173,10 @@ def library():
             d.eg_check_new.restype = c_void_p
             d.eg_rack_new.restype = c_void_p
             d.eg_beat_new.restype = c_void_p
+            try:
+                d.eg_stems.argtypes = [c_void_p, c_wchar_p, c_double, c_wchar_p, c_wchar_p]
+            except AttributeError:      # an engine from before stems: songs play as they are
+                pass
             _dll = d
         except (OSError, AttributeError):
             _dll = False
@@ -368,6 +372,13 @@ class Engine:
 
     def filter(self, chain: str, speed: float = 1.0):
         self._d.eg_filter(self._e, chain, speed)
+
+    def stems(self, song: str, begin: float, file: str = "", pan: str = ""):
+        """A song (by its path, and where it begins in its file) plays from its stems, mixed by `pan` (stems.pan); `file`
+        empty: from itself again. Where it's playing or next, it's decoded anew from where it is."""
+        f = getattr(self._d, "eg_stems", None)
+        if f is not None and f.argtypes:
+            f(self._e, song, float(begin or 0.0), file, pan if file else "")
 
     def poll(self) -> State:
         self._d.eg_poll(self._e, ctypes.byref(self._state))

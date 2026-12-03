@@ -17,7 +17,7 @@ MOST = 24        # at once
 WHERE, DELTA = 56, 57   # settings every processor has (egfx.h): where it works, and how much of only what it changes is heard
 EQN, LPB = 13, 10       # sections in one equalizer, bands in the linear phase one
 
-CATEGORIES = ("Bass", "Treble", "Tone", "Voice", "Clarity", "Warmth", "Punch", "Loudness", "Stereo", "Headphones", "Loudspeakers", "Rooms", "Echo", "Movement", "Old machines", "Repair", "Pitch", "Strange", "Surroundings")
+CATEGORIES = ("Bass", "Treble", "Tone", "Voice", "Stems", "Clarity", "Warmth", "Punch", "Loudness", "Stereo", "Headphones", "Loudspeakers", "Rooms", "Echo", "Movement", "Old machines", "Repair", "Pitch", "Strange", "Surroundings")
 
 
 # ---------------------------------------------------------------------- the processors, with their settings in words
@@ -395,6 +395,32 @@ simple("Softer breath", "Breaths between words step back.", lambda a: [GATE(-42,
 simple("Choir around", "Doubles voices slightly out of tune.", lambda a: [CHORUS(5, .55, 2.2, 14, 0, 1, .55 * a, 1, 250)])
 add("Sung in unison", "A second voice beside the first.", [A(), ms("Late", 5, 60, 22)], lambda a, t: [PITCH(.09, -.09, 50, .6 * a, 1, t)])
 
+# ---- Stems: the song split into its parts (stems.py), each as loud as set. Nothing for the rack: the song plays from them.
+_cat = "Stems"
+STEM_KEYS: dict[str, tuple[tuple[int, ...], ...]] = {}   # an enhancement of stems: the parts each slider sets
+STEM_NAMES = ("Drums", "Bass", "The rest", "Vocals")    # the parts, in the order the file has them
+
+
+def _part(name, d=0.0):
+    return Slider(name, -30, 12, d, "dB", off="Gone")
+
+
+def _stems(name, text, sliders, parts):
+    add(name, text, sliders, lambda *a: [])
+    STEM_KEYS[slug(name)] = parts
+
+
+STEMS = "stems"
+_stems("Stems", "Splits each song into vocals, drums, bass and the rest, on this PC, and plays each as loud as set here. A song "
+       "is split the first time it plays with this on (a 4-minute song takes about a minute); until then it plays as it is. "
+       "More: Settings → Music.", [_part("Vocals"), _part("Drums"), _part("Bass"), _part("The rest")],
+       ((3,), (0,), (1,), (2,)))
+_stems("No vocals", "The song without its singers, split from it: unlike Karaoke, not only what's in the middle goes.",
+       [_part("Vocals", -30)], ((3,),))
+_stems("Vocals alone", "Only the singers, split from the song.", [_part("The rest", -30)], ((0, 1, 2),))
+_stems("No drums", "The song without its drums, to play them along.", [_part("Drums", -30)], ((0,),))
+_stems("No bass", "The song without its bass, to play it along.", [_part("Bass", -30)], ((1,),))
+
 # ---- Clarity
 _cat = "Clarity"
 simple("Clarity", "Less mud, more detail.", lambda a: [EQ((PK, 280, -4 * a, .8), (PK, 3200, 2.5 * a, .8), (HS, 9000, 3 * a, .7))])
@@ -676,7 +702,7 @@ simple("Music box", "From far away, small.", lambda a: [EQ((HP, 500, 0, .8), (PK
 _cat = "Repair"
 REMASTER = "remaster"
 add("Remaster", "Listens to each song for clicks, hum, hiss, rumble, a muddy or dull sound, harsh “s” sounds and stereo faults, and "
-    "mends only what it finds. A song without any plays untouched. What counts: Settings → Enhancements.",
+    "mends only what it finds. A song without any plays untouched. What counts: Settings → Music.",
     [A(60, "Strength")], lambda a: [])
 add("Clicks out", "Mends clicks and crackle of records.", [A(50, "Eagerness")], lambda a: [CLICK(a, .6)])
 add("Crackle out", "The finer ones.", [A(60, "Eagerness")], lambda a: [CLICK(.4 + .6 * a, .25)])
@@ -950,6 +976,21 @@ for _e in PROCS:
 PROC_OF[LPEQ_] = PROC_OF[EQ_]
 
 
+def stem_gains(items) -> list[float] | None:
+    """How loud each part plays (drums, bass, the rest, vocals; 1: as it is) with the Stems enhancements among `items` (those
+    on), or None when they change nothing and the song plays as it is"""
+    g = [1.0] * 4
+    for x in items:
+        parts = STEM_KEYS.get(x.key)
+        if not parts:
+            continue
+        for s, v, which in zip(x.e.sliders, x.values, parts):
+            k = 0.0 if s.is_off(v) else 10 ** (max(s.low, min(s.high, v)) / 20)
+            for i in which:
+                g[i] *= k
+    return None if all(abs(v - 1) < 1e-4 for v in g) else g
+
+
 def find(key: str) -> Enhancement | None:
     """by its key; a processor there more than once has "~2", "~3"... after its own"""
     return BY_KEY.get(str(key).split("~")[0])
@@ -1157,6 +1198,7 @@ class Enhancements(QObject):
         self._put(read_list(str(qs.value("music/fx", "") or "[]")))
         # Remaster's processors for the song playing, by strength (0..1): set by the music page as songs change
         self.remaster = lambda strength: []
+        self.applied = lambda: None      # called after each change goes to the engine (the music page sees to stems)
         if not qs.value("music/remaster_added", False, type=bool):
             # on by default: once, also where enhancements were chosen before it was there
             qs.setValue("music/remaster_added", True)
@@ -1275,6 +1317,7 @@ class Enhancements(QObject):
         e = self._engine()
         if e is not None:
             e.fx(self.rack(), self.match and not self.leveled())
+        self.applied()
 
     def _done(self):
         self._save()

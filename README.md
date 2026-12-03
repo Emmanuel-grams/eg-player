@@ -165,7 +165,7 @@ signed in (`gh auth login --web`) with push access to the repository. Add `-Loca
 ```powershell
 git clone https://github.com/Emmanuel-grams/lyrelight.git
 cd lyrelight
-powershell -ExecutionPolicy Bypass -File setup.ps1 -InstallerTools  # venv, libmpv, FFmpeg, whisper.cpp, Inno Setup, gh, git
+powershell -ExecutionPolicy Bypass -File setup.ps1 -InstallerTools  # venv, libmpv, FFmpeg, whisper.cpp, Demucs, Inno Setup, gh, git
 .venv\Scripts\pythonw.exe run.pyw [video file]
 powershell -ExecutionPolicy Bypass -File build.ps1                  # just dist\Lyrelight\Lyrelight.exe
 ```
@@ -327,7 +327,7 @@ reads files: they're changed only when you save in the tag editor, and never mov
   seconds, side by side; the better copy first. Every copy is listed here, and in playlists you made yourself. Nothing is deleted.
 - **Albums missing songs:** albums whose songs' numbers have gaps, or fewer than the files say there are ("5 of 12"). The album's panel
   says which numbers: "Missing: 4, 7". A second disc numbered on from the first (13, 14, …) is whole.
-- **Enhancements** (`E`): 368 of them in 19 kinds, made out of 44 processors of our own (`shell/egfx.h`): bass, treble, tone, voice, clarity,
+- **Enhancements** (`E`): 373 of them in 20 kinds, made out of 44 processors of our own (`shell/egfx.h`): bass, treble, tone, voice, stems, clarity,
   warmth, punch, loudness, stereo, headphones, loudspeakers, 34 rooms, echoes, movement, old machines, repair, pitch, strange ones, and
   surroundings such as rain. Up to 24 at once, in any order, each with its settings; 40 sets to begin with, and your own. *Without* held
   down compares, *Same loudness* keeps the level while comparing. What they cost and how late they make the sound is said.
@@ -335,6 +335,14 @@ reads files: they're changed only when you save in the tag editor, and never mov
   only what's wrong with it is mended: clicks and crackle, mains hum, hiss, rumble and offset, a side that's silent, out of phase
   or too loud, muddy or dull sound, harsh "s" sounds, very uneven loudness. Its card says what it did to the song playing. Each
   rule has its cut-off and an off switch in *Settings → Music*; *Export as you hear it* keeps it.
+- **Stems** (among the enhancements, under *Stems*: Stems, No vocals, Vocals alone, No drums, No bass): a song split into vocals,
+  drums, bass and the rest by Demucs (Meta's htdemucs, through demucs.cpp), on this PC, and each part played as loud as you set
+  it, or not at all. A song is split the first time it plays with one of them on, by a process of its own at low priority, and
+  plays as it is until then; the next song is split while this one plays. A 4-minute song takes about a minute with half of a
+  24-thread processor, and 1 GB of memory meanwhile (demucs.cpp as it comes took six and a half minutes and 11 GB; our copy
+  does the same sums in another order and matches it to 100 dB). The stems are kept, about 50 MB a song, up to 5 GB unless you
+  change it, the songs not played for longest going first. Its rules are in *Settings → Music*; *Export as you hear it* keeps
+  the stems of a song that has them.
 - **Processors** (`Ctrl+Shift+R`, *Processors…* among the enhancements, or the button in Studio): the engineer's view of the same
   chain. Every processor with its real settings in their units: a parametric equalizer of ten bands in natural phase or linear phase
   (three lengths); a compressor with the soft knee and smooth detector of Giannoulis, Massberg and Reiss, look-ahead, peaks or RMS,
@@ -707,6 +715,7 @@ egplayer/
   music/processors.py the engineer's view of the enhancements: curves, meters, chains
   music/monitor.py the monitor section; shell/egasio.h ASIO in the engine, with two headers of Steinberg's SDK in shell/asio
   music/shuffles.py every song, chosen albums or groups, Surprise me; shuffle_window.py the window to choose them in
+  music/stems.py   stems: splitting songs (egstem, a process of its own), the stems kept, how they're mixed
   saver.py         the screen saver and the intro: the scene (OpenGL), the transition, when it starts
   infront.py       whether Lyrelight is the window in front on its monitor
   settings_dialog.py the settings window: every setting, with a search
@@ -746,12 +755,15 @@ shell/
   egthumbs.c       Explorer thumbnail provider DLL (built with Zig by build.ps1)
   egmedia.c        Windows' media controls DLL (built with Zig by setup.ps1 and build.ps1)
   egaudio.c        the sound engine for music (the same), with egfx.h, the processors of the enhancements
+  egstem.cpp       the stem separator, egstem.exe (built by tools/build_egstem.ps1), with demucs/: demucs.cpp, made faster
 installer/
   Lyrelight.iss     Inno Setup script (per-user install, shortcuts, uninstaller)
   assoc.iss        generated "Open with" / Default-apps registry entries
 tools/
   draw_icon.py     the icon's artwork; run it after changing the design (needs Edge or Chrome)
   whisper-licenses.txt  licence notices of the speech engine, shipped with it
+  build_egstem.ps1 compiles egstem twice (with AVX2, and for every processor) into bin\stems; setup.ps1 and build.ps1 run it
+  stems-licenses.txt    licence notices of the stem separator and the Demucs weights, shipped with them
 release.ps1        version → exe → installer → latest.json → GitHub Release
 ```
 
@@ -774,4 +786,5 @@ It bundles GPL builds of libmpv ([shinchiro/mpv-winbuild-cmake](https://github.c
 and FFmpeg ([BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds)), and uses Qt for Python
 (LGPL) and mutagen (GPL 2 or later) for music tags. ASIO uses two headers of Steinberg's ASIO SDK, under its GPL 3 licence; ASIO is a
 trademark of Steinberg Media Technologies GmbH. Automatic captions use whisper.cpp, Silero VAD and OpenAI's Whisper models, all MIT
-([notices](tools/whisper-licenses.txt)).
+([notices](tools/whisper-licenses.txt)). Stems use Demucs and its htdemucs weights (Meta, MIT) and demucs.cpp (MIT), with Eigen
+(MPL 2.0) ([notices](tools/stems-licenses.txt)).

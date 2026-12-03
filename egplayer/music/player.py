@@ -296,6 +296,7 @@ class MusicPlayer(QObject):
         self.pitch = 0
         self.fx = enhance.Enhancements(qs, lambda: self.engine, self)
         self.remaster_for = None      # (path, sub) -> Remaster's processors for that song by strength: set by the music page
+        self.stems_for = None         # a song -> (its stems' file, how they're mixed) when it plays from them, or None: the same
         self.fx.changed.connect(self._on_fx)
         self._ir: dict[tuple, int] = {}      # impulse recordings the engine has: (id, file) -> rate
         self._ir_ready.connect(self._on_ir)
@@ -343,7 +344,8 @@ class MusicPlayer(QObject):
 
     def configure(self, other: eng.Engine, eq: bool = True, fx: bool = True, aids: bool = False, song=None):
         """Another engine set up to sound as this one does (for exporting): its equalizer, enhancements, and if asked the listening aids
-        (balance, mono, crossfeed). Speed and the volume aren't part of it. `song` (with .path and .sub): Remaster as for that one."""
+        (balance, mono, crossfeed). Speed and the volume aren't part of it. `song` (with .path, .sub and .begin): Remaster as for that
+        one, and its stems if it plays from them."""
         keep = self.engine
         self.engine = other
         try:
@@ -356,6 +358,8 @@ class MusicPlayer(QObject):
                 own = song is not None and self.remaster_for is not None
                 rack = self.fx.rack_with(self.remaster_for(song.path, getattr(song, "sub", 0))) if own else self.fx.rack()
             other.fx(rack, self.fx.match and not self.fx.leveled() if fx else False)
+            if fx and song is not None:
+                self._stems(song, other)
         finally:
             self.engine = keep
 
@@ -774,6 +778,7 @@ class MusicPlayer(QObject):
             if new and not os.path.exists(row.path) and os.path.exists(new):
                 row.path = new
             self._id = self._new_id(row)
+            self._stems(row)
             self.engine.play(row.path, max(0.0, state["pos"]), row.begin or 0.0, row.finish or 0.0, self.gain(row, self.queue.at), self._id,
                              self.paused)
             self._changes = self.engine.poll().changes
@@ -853,6 +858,7 @@ class MusicPlayer(QObject):
         self._note_heard()
         self.queue.at = at
         self._id = self._new_id(row)
+        self._stems(row)
         self.engine.play(row.path, max(0.0, start), row.begin or 0.0, row.finish or 0.0, self.gain(row, at), self._id, paused)
         s = self.engine.poll()
         self._changes = s.changes
@@ -898,7 +904,16 @@ class MusicPlayer(QObject):
         else:
             self._next_id = self._new_id(row)
             self.mix_plan = self._mix(self.now(), row)
+            self._stems(row)
             self.engine.next(row.path, row.begin or 0.0, row.finish or 0.0, self.gain(row, at), self._next_id, mix=self.mix_plan, after=self._id)
+
+    def _stems(self, row, engine=None):
+        """Just before a song goes to the engine: whether it plays from its stems, and how they're mixed"""
+        e = engine if engine is not None else self.engine
+        if e is None or row is None or self.stems_for is None:
+            return
+        got = self.stems_for(row)
+        e.stems(row.path, getattr(row, "begin", 0.0) or 0.0, *(got or ("", "")))
 
     def _mix(self, a: Row | None, b: Row) -> automix.Plan | None:
         """AutoMix's plan for the change from a to b, or None for the usual change: it's off, b follows a on its album, or what was
@@ -1203,6 +1218,7 @@ class MusicPlayer(QObject):
             if later >= 0 and later != bad:
                 r = self.queue.items[later]
                 self._next_at, self._next_id = later, self._new_id(r)
+                self._stems(r)
                 self.engine.next(r.path, r.begin or 0.0, r.finish or 0.0, self.gain(r, later), self._next_id)
 
     def _at_end(self):

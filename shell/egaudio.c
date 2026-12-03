@@ -108,7 +108,7 @@ typedef struct State {
 
 typedef struct Cmd {
     struct Cmd *next;
-    int what;                  /* 1 play 2 next 3 seek 4 stop 5 output 6 quit 7 reopen */
+    int what;                  /* 1 play 2 next 3 seek 4 stop 5 output 6 quit 7 reopen 8 rate 9 the next one anew */
     wchar_t *path, *file;
     double begin, end, start, gain;
     LONG64 id;
@@ -386,6 +386,25 @@ static void deck_free(Deck *d) {
 
 /* how a song is converted to another rate: FFmpeg's own converter, or soxr, more exact as it goes */
 static const wchar_t *const RESAMPLER[4] = {L"", L":resampler=soxr:precision=20", L":resampler=soxr:precision=28", L":resampler=soxr:precision=33"};
+
+static void cmd_free(Cmd *c);
+
+/* the next song, if it's being decoded already, is asked for again: it's decoded anew when its turn comes */
+static void next_again(Engine *e) {
+    Deck *n;
+    AcquireSRWLockExclusive(&e->lock);
+    n = e->next;
+    e->next = NULL;
+    ReleaseSRWLockExclusive(&e->lock);
+    if (!n) return;
+    Cmd *r = calloc(1, sizeof *r);
+    r->path = dupw(n->path); r->begin = n->begin; r->end = n->end; r->gain = n->gain; r->id = n->id; r->start = n->start;
+    AcquireSRWLockExclusive(&e->lock);
+    if (!e->next_req) { e->next_req = r; r = NULL; }
+    ReleaseSRWLockExclusive(&e->lock);
+    cmd_free(r);
+    deck_free(n);
+}
 
 static Deck *deck_open(Engine *e, const Cmd *c, double start, int resample) {
     Deck *d = calloc(1, sizeof *d);
@@ -1534,22 +1553,11 @@ static DWORD WINAPI control_thread(void *arg) {
                     wcsncpy(e->file, c->file ? c->file : L"", 1023);
                 }
                 e->lost = 0;
-                Deck *n;
-                AcquireSRWLockExclusive(&e->lock);
-                n = e->next;
-                e->next = NULL;  /* decoded for the output of before; asked for again below */
-                ReleaseSRWLockExclusive(&e->lock);
-                if (n) {
-                    Cmd *r = calloc(1, sizeof *r);
-                    r->path = dupw(n->path); r->begin = n->begin; r->end = n->end; r->gain = n->gain; r->id = n->id; r->start = n->start;
-                    AcquireSRWLockExclusive(&e->lock);
-                    if (!e->next_req) { e->next_req = r; r = NULL; }
-                    ReleaseSRWLockExclusive(&e->lock);
-                    cmd_free(r);
-                    deck_free(n);
-                }
+                next_again(e);   /* decoded for the output of before */
                 if (e->pending) restart_at(e, e->pending->start);
                 else if (e->cur) restart_at(e, at);
+            } else if (c->what == 9) {   /* only the next song changed (its stems): the one playing goes on */
+                next_again(e);
             }
             cmd_free(c);
         }
@@ -2122,12 +2130,14 @@ API void eg_stems(Engine *e, const wchar_t *song, double begin, const wchar_t *f
         e->stems[at].used = 1;
         e->stems[at].when = GetTickCount64();
     }
-    int here = changed && ((e->cur && !_wcsicmp(e->cur->path, song)) || (e->pending && !_wcsicmp(e->pending->path, song))
-                           || (e->next && !_wcsicmp(e->next->path, song)));
+    /* playing (or about to): decoded anew from where it is; next, and decoded already: that one alone anew (one only asked for
+       yet finds its stems when it's opened) */
+    int now = changed && ((e->cur && !_wcsicmp(e->cur->path, song)) || (e->pending && !_wcsicmp(e->pending->path, song)));
+    int next = changed && !now && e->next && !_wcsicmp(e->next->path, song);
     ReleaseSRWLockExclusive(&e->lock);
-    if (here) {
+    if (now || next) {
         Cmd *c = calloc(1, sizeof *c);
-        c->what = 7;
+        c->what = now ? 7 : 9;
         push(e, c);
     }
 }
