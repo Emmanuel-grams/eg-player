@@ -39,6 +39,7 @@ Until version 1.4 it was called EG Player.
 - **Screen saver:** when nothing plays, in movie mode when the queue has run out, and whenever you like (`Shift+S`).
 - **Enhancements** (`E`): night mode, clearer voices, picture looks, smooth gradients, ambient glow, skipping intros and
   credits, a sleep timer, a mini player and more. All of it off until you choose it.
+- **Settings** (`Ctrl+,`): every setting in one window, with a search.
 - **Accessibility** (`Ctrl+U`): larger text and buttons, high contrast, caption styles, colour vision filters, mono
   sound, audio description, subtitles read aloud, full keyboard and screen reader use.
 - **Continue watching:** videos start where you stopped them. The media browser shows how far you got, what you
@@ -282,50 +283,244 @@ interlaced videos.
 
 ## Music
 
-The third tab (`Ctrl+3`). It reads the folders you choose (at first Windows' Music folder), or the whole PC, and never changes a file.
+The third tab (`Ctrl+3`). It reads the folders you choose (at first Windows' Music folder), or the whole PC. Looking for music only
+reads files: they're changed only when you save in the tag editor, and never moved or uploaded.
 
 - **Scan this PC** finds every sound on every internal and USB drive: in hidden folders, programs, games and Windows, too, in about 120
   kinds of files (what the tag reader doesn't know, FFmpeg is asked about), and those that are only online, by their names. Only the
   recycle bin and copies of the same files (WinSxS, Avast's sandbox) are left out; *Locations…* can leave out programs, games, hidden folders and
   Windows. Afterwards the whole PC is looked through every 12 hours, and folders with sounds whenever the tab is opened first. *Stop*
   keeps what was found.
-- **Sounds:** what such a scan finds that has no album, and is shorter than 30 seconds or belongs to a program or game and names no
-  artist, gets a section of its own, so it isn't among the songs, artists and genres. In folders you add yourself, everything is a song.
+- **Only music:** a sound file shorter than 59 seconds isn't in the library at all, wherever it is (sound effects are for another
+  program). A track of a CUE sheet counts as part of its long file. *Settings → Music → Short sounds* sets the length (5 seconds to
+  5 minutes) or turns the rule off; what was left out comes back with the next scan, with its stars and plays.
+- **Alike names together:** albums whose names (with their artist's) are at least 85 % alike are one album, and so are folders side by
+  side whose names are: the same song in several osu! folders, an album under two spellings. In every look: the Library's albums and
+  folders, Studio's columns, the Stage's map and folders. Each song keeps its own album underneath, so *Settings → Music → Alike names*
+  can change how alike (60 to 100 %) or turn it off, and everything is as it was.
+- **Lone songs by where they came from:** an album of fewer than 3 songs isn't one of its own. Its songs join the others from the
+  nearest folder above that gathers at least 3 of them: osu!'s Songs folder becomes one album, "osu! Songs", instead of hundreds of
+  one-song albums, and so does a game's soundtrack folder. What nothing gathers is one album, Singles. A folder whose folders are mostly
+  such songs is listed flat, with its songs and without the folders in it; on the Stage it opens straight into its songs, by artist.
+  *Settings → Music → Lone songs* sets the size (2 to 20 songs) or turns it off. Shuffling by album, AutoMix and album loudness
+  still go by each song's own album there, so two songs from different small albums aren't taken for one album's.
+- **Sounds:** what such a scan finds that has no album, belongs to a program or game and names no artist gets a section of its own, so
+  it isn't among the songs, artists and genres. In folders you add yourself, everything is a song.
 - **Search** looks only through what's chosen: the folder with what's in it, the album that's open, the playlist, the artist. The box says
-  what it is.
-- **Enhancements** (`E`): 367 of them in 19 kinds, made out of 44 processors of our own (`shell/egfx.h`): bass, treble, tone, voice, clarity,
+  what it is. A song is found by everyone it names, too: the soloist, the conductor, the producer.
+- **Classical music:** *Works* lists each work under its composer; a work opens with every recording of it, each one's movements in
+  order (by the movement's number, whatever the tracks are numbered). Composer, work, movement (its name, number and how many),
+  conductor, lyricist and the performers with their instruments are read from the tags of MP3, FLAC, Ogg, Opus, MP4 and APE files
+  (and what WMA has of them), as Picard and iTunes write them. A title like "Symphony No. 5 in C minor, Op. 67: I. Allegro con
+  brio" gives the work and movement, if the song names a composer and its file names no work; *Settings → Music → Works from
+  titles* turns that off.
+- **Credits:** *People* lists everyone the songs name but their artists, with what they did: played the cello, sang, wrote the words,
+  conducted, arranged, produced, mixed. Someone opens with every album or song they're on, as an artist too, and the number of each.
+  *Properties* names everyone in a song.
+- **Each song once:** a song that's here more than once, 1:1, is listed once: the better copy (lossless, then more bits, a higher rate,
+  a higher bit rate), where the first of them was, with *+1* beside its title. A click on it (or `→` and `←`, `Space` in an album;
+  on the Stage, the +1 of the song in the middle, or its menu) shows the others under it, each a song like any other, to play or
+  right-click, and saying where it is. An album's song count counts it once. 1:1 is the very same title by the same artist
+  (letter case aside), the very same waveform, or the same size and length. What's played or queued has each song once, too.
+  *Settings → Music → Songs that are here twice* chooses which of the three count, or lists every copy as before. Nothing is deleted.
+- **Duplicates** (under *By themselves*, like the next one): songs of the same name by the same artist that last as long within 3
+  seconds, side by side; the better copy first. Every copy is listed here, and in playlists you made yourself. Nothing is deleted.
+- **Albums missing songs:** albums whose songs' numbers have gaps, or fewer than the files say there are ("5 of 12"). The album's panel
+  says which numbers: "Missing: 4, 7". A second disc numbered on from the first (13, 14, …) is whole.
+- **Enhancements** (`E`): 368 of them in 19 kinds, made out of 44 processors of our own (`shell/egfx.h`): bass, treble, tone, voice, clarity,
   warmth, punch, loudness, stereo, headphones, loudspeakers, 34 rooms, echoes, movement, old machines, repair, pitch, strange ones, and
   surroundings such as rain. Up to 24 at once, in any order, each with its settings; 40 sets to begin with, and your own. *Without* held
   down compares, *Same loudness* keeps the level while comparing. What they cost and how late they make the sound is said.
+- **Remaster** (first among the enhancements, on unless you take it off): each song is listened to once, in the background, and
+  only what's wrong with it is mended: clicks and crackle, mains hum, hiss, rumble and offset, a side that's silent, out of phase
+  or too loud, muddy or dull sound, harsh "s" sounds, very uneven loudness. Its card says what it did to the song playing. Each
+  rule has its cut-off and an off switch in *Settings → Music*; *Export as you hear it* keeps it.
+- **Processors** (`Ctrl+Shift+R`, *Processors…* among the enhancements, or the button in Studio): the engineer's view of the same
+  chain. Every processor with its real settings in their units: a parametric equalizer of ten bands in natural phase or linear phase
+  (three lengths); a compressor with the soft knee and smooth detector of Giannoulis, Massberg and Reiss, look-ahead, peaks or RMS,
+  a side-chain filter and a most it may take away; a limiter that never goes over its ceiling, between the samples too if asked
+  (4, 8 or 16 times as many); gate, dynamic band, multiband compressor and 40 more. Curves to drag (the equalizer's bands, a
+  compressor's threshold and ratio, a limiter's corner), or to move with the keys; how much each one takes away, now and over six
+  seconds, and where the music sits on its curve; how late each one is, and the whole chain (the time shown makes up for it). Each
+  works on left and right, the middle, the sides, one side, or middle and sides apart; *Only what it changes* (Δ) lets you hear the
+  difference it makes. Saturation, the exciter and overtones choose how many more samples to work with. Undo and redo (`Ctrl+Z`,
+  `Ctrl+Y`); chains saved as sets, or as files to share. An enhancement can be *unpacked* into the processors it's made of, and
+  sounds the same (all 367 checked). Each curve is drawn from its formulas, and measured from the processor in the engine beside
+  it: the equalizer agrees within 0.001 dB, the compressor and gate within 0.01 dB. Measured, not listened to: nobody else has
+  checked them by ear.
 
 - **Sound:** a small engine of its own (`shell/egaudio.c`). With nothing switched on, every sample goes to the device's buffer as it
-  was in the file, and one song follows another without a sample too many. Output through Windows' mixer, or *exclusive* past
-  it, at the song's own rate where the device takes it. The rest is worked out in 64 bits: equalizer, parametric filters (files of AutoEq,
+  was in the file, and one song follows another without a sample too many. Output through Windows' mixer, *exclusive* past
+  it, or **ASIO** with the driver of your sound device: which of its outputs take left and right, the buffer's size, how late the
+  sound is (the driver's own figure), the driver's own settings. Exclusive and ASIO take each song's rate where the device has it
+  (ASIO otherwise a multiple of it, such as 88.2 kHz for 44.1), or keep the device's own and convert the song. The rest is worked out in 64 bits: equalizer, parametric filters (files of AutoEq,
   Equalizer APO or REW, for each output on its own), loudness (ReplayGain, or measured once a song has been played), crossfeed for headphones, balance, mono, speed and pitch, overlapping songs. A peak guard keeps what you change from
-  distorting. *Music → Sound*, or the sliders in the bar.
+  distorting, and says what it did; switched off, what goes over is counted. Dither to the device's bits (none, TPDF, or shaped away
+  from 1–6 kHz) and the converter's quality (FFmpeg's own, or soxr at 20, 28 or 33 bits) are yours to choose. *Music → Sound*, the
+  sliders in the bar, or Settings.
+  ASIO was built and tested against a pretend driver of our own (every kind of sample a driver may want, bit for bit; resets, rate
+  changes and overloads; 24 hours of music at 50 times the speed with no dropout), not on a real device.
+- **Even volume** (*Music → Sound*, or *Settings → Music → Even volume*): every song as loud as the others, as Spotify does it, so the
+  volume stays where you put it from one song to the next. *Volume level* is Loud (−11 LUFS), Normal (−14) or Quiet (−19), by what
+  was measured on this PC (ITU-R BS.1770) or the songs' ReplayGain tags. A song that's too loud is turned down; one that's too soft
+  is turned up only as far as its peaks stay under −1 dBTP, except at Loud with the peak guard on, which catches what goes over
+  (Spotify's Loud has a limiter for that). *Song by song*, *album by album* (an album's quiet songs stay quieter than its loud ones;
+  an album measured here counts once all its songs are), or *by itself*: album by album while an album plays through in order,
+  otherwise song by song. A song not measured yet plays as it is. The signal path says what was done, e.g. "+2.5 dB, the album to
+  Normal (−14 LUFS), lifted only as far as its peaks allow".
+- **Monitor section** (`Ctrl+Shift+M`, or the Monitor button in Studio): the level in dB, calibrated with pink noise at −20 dBFS
+  (AES17) for each speaker or both, so it reads in dB SPL where you sit; back to the reference level with `R`; dim (`Ctrl+Shift+D`,
+  by 10 to 30 dB) and silent; mono, the sides alone, the left or the right alone in both speakers; left and right exchanged, either
+  one turned over. For listening only: the meters, the analyzer and an export take the music as it is.
 - **Signal path:** the button in the bar says what happens to the sound and shows every step: gold is untouched, blue changed by
-  you, grey made smaller.
+  you, grey made smaller. In Studio, and in Studio's Now playing, it folds away with a click on its title, and says in one line what happens.
 - **Damaged files:** every song is decoded in a process of its own. One that can't be read is said, and left out.
 - **Library:** MP3, FLAC, ALAC, AAC, Opus, Vorbis, WAV, AIFF, APE, WavPack, TTA, Musepack, WMA, DSD and others; several artists, discs,
   compilations, editions, CUE sheets, covers in the file or the folder. Albums, artists, songs, genres, composers, folders.
 - **Filters** in the search box: words search everywhere, and `format is lossless and rating at least 3`, `year 1990..1999`,
   `not played` or `added within 30 days` work, with *and*, *or*, *not* and brackets. *Save as playlist* makes one that fills itself.
 - **Lyrics** from the tags, or an `.lrc` or `.txt` file beside the song, timed by line or by word. A click on a line goes there.
-- Ratings, favourites, playlists (M3U in and out), a queue that's kept, shuffle that keeps an artist's songs apart, a mini player,
+- **Lyrics by listening** (right-click the lyrics, or songs): whisper, the speech engine captions use, listens on this PC and writes
+  the words it hears, or times the lyrics there are, line by line and word by word. What it makes is a draft, marked as one and kept
+  in Lyrelight's own folder: the song isn't changed until you *Save beside the song as .lrc*. A translation line in English, under
+  each line, for songs in another language (the Fast and Balanced models translate). On test songs (speech synthesis over music, at
+  known times) the Balanced model got 2.6 % of the words wrong and put every line within 0.2 s of where it's sung; with the voice
+  slowed, wavering, echoed and 6 dB under the music, 6 % and 0.2 s. That is speech, not singing: real singing comes out worse.
+- **Karaoke** (*Music → Sound*, the lyrics' menu, or Settings): the voice in the middle of the stereo turned down, between 100 Hz
+  (80 or 150 if you like) and 8 kHz. On the test songs a voice went down 16 to 22 dB, the music 6 to 8 dB, its bass about 1 dB.
+  A voice that isn't in the middle stays. Off, the sound is as it was, bit for bit.
+- **Tempo, key and likeness:** each song is listened to once, on this PC, while the PC is idle (5 minutes, adjustable; not on
+  battery), for its tempo, beats and downbeats, key, how lively it is and what it sounds like, with measurements of our own.
+  Against 96 generated songs with known answers: the tempo right 77 % of the time and right but for twice or half 100 %, the beats
+  found with an F-measure of 0.92, the key 0.93 (MIREX's score), 97 % of downbeats right. Music where the tempo could be read
+  either way (drum and bass, ballads) is often given half or twice the tempo.
+- **Song radio** (right-click songs, or *Music → Shuffle and radio*): songs like these, like them but calmer or livelier, or a path
+  from one song to another in twelve steps; an artist not twice in a row. *When the queue ends*, it can go on with songs like the
+  last ones. Shuffle by song, by album (each album whole, in order) or by artist (each as often). The Stage's map can go from calm
+  to lively.
+- **More ways to shuffle** (right-click a shuffle button, or *Music → Shuffle and radio*): every song on this PC; chosen albums;
+  or within chosen artists, genres, folders, playlists or decades, or within what's open. A window lists them, with covers and a
+  search box: tick as many as you like, from more than one list, then *Play shuffled* (in place of the queue) or *Add to the queue*
+  (after it, the queue as it was). The songs are shuffled as Shuffle is set, by song, album or artist, and Shuffle is turned on. A
+  big shuffle goes into the queue 2,000 songs at a time, and 500 more each time the queue comes to its end, so every song comes
+  once before any comes again, also with *Repeat* on.
+- **Surprise me** (`Ctrl+Shift+J`, the shuffle buttons' menu, the icon by the clock, Settings): one song from anywhere on this PC,
+  played now; the queue goes on after it as it was. *Settings → Music → Surprise me* picks from any song, one not heard this week
+  (as it comes), one not heard this month, or one never played; where none is left that way, the next looser way, and it says so.
+- **Never play by itself** (right-click songs, or the song in the bar): such a song plays only when you choose it: a double-click,
+  *Play*, adding it alone to the queue, or opening its file. Playing an album, a folder or a playlist, shuffling, Surprise me, song
+  radio, *When the queue ends* and adding several songs to the queue leave it out, and marking it takes it out of what's coming. A
+  small mark beside its title says so; the same menu takes it back. *By themselves → Played only when chosen* lists them.
+- **AutoMix** (*Music → Sound*, or Settings): one song into the next on the beat. The song going out is made a little faster or
+  slower (up to 2 to 8 %, as you choose) to meet the next one's tempo, the next one is never changed, and a downbeat of the one falls
+  on a downbeat of the other, over 2, 4 or 8 bars. Not between songs that follow each other on an album, and not where the beats
+  don't hold steady: then the usual change. Each song's beats are put on a steady curve of their own first, so one beat found a
+  little early or late doesn't move the change. Rendered 171 times between random generated songs (2 to 8 bars, up to 6 and 8 %)
+  with click tracks on the true beats: every beat within 20 ms of the other song's, the median 2 ms, the worst 17 ms. Between random
+  songs about one change in eight can be made at 6 %, one in six at 8 %.
+- **Listening diary** (`Ctrl+Shift+Y`): a day, a week, a month or a year of what you listened to: time, plays, songs, artists,
+  what was new to you; the songs, artists, albums and genres most played; by the hour, the day or the month; every play, to play
+  again; and the year in review. It stays on this PC: nothing is sent to ListenBrainz, Last.fm or anyone. *Forget this…* takes a
+  day, week, month or year out of it.
+- **Liked songs:** a song with the heart (or *Favourite* on songs you right-click) is in an album of its own, *Liked songs*, first
+  among the albums in the Library and in Studio, and among the albums to shuffle. It plays, searches and shuffles like any other album.
+- **The song in the bar:** a click on its title goes to it in the look you're in: its album opens with it chosen (its folder, if it
+  has no album). A click on the artist goes to the artist. Right-click either for the menu the songs have.
+- Ratings, playlists (M3U in and out), a queue that's kept, shuffle that keeps an artist's songs apart, a mini player,
   media keys.
 - **Three looks** (`Ctrl+Alt+1` to `3`, or the switch at the right of the tabs). The song, the search and the chosen album stay.
   - **Library:** covers in a grid; an album opens in its place. Folders as a tree at the left, as in the media browser. Now playing (`T`)
     has the lyrics over the cover's colours.
   - **Studio:** columns, a table you arrange, the filter as text, levels, spectrum, waveform, signal path, and everything about the
     file that plays: some 50 details, what was measured in its sound, all its tags, and a picture of its frequencies you can click.
+    *More* in the bar (`T`) opens everything about the song playing: its waveform to zoom into, spectrum, equalizer, lyrics,
+    signal path, levels and what's next; lit while it's open, it takes you back.
+    *Signal path* and *About the file* fold away with a click on their titles, and say in one line what they hold. The search finds
+    songs and albums (an album's name finds its songs), songs only, or albums only: the choice is beside the box.
+    **Loudness and levels**, by ITU-R BS.1770-4 and EBU R 128: momentary, short-term, integrated, loudness range and true peak
+    (four times oversampled), against a target (−14 for streaming, −16, −23 for broadcast, −24, your own); the levels of left
+    and right on EBU +9 or +18, K-20, K-14, K-12, VU or PPM; clips and overs counted until you start anew (shortened, such as
+    126k, where the column is narrow, the whole numbers in its tooltip); balance, correlation
+    overall and in each octave; the short-term loudness over the song. Measured as the file is decoded, after the enhancements,
+    or at the output; anew with each song or across them; it can be paused. It passes the test signals of EBU Tech 3341
+    (cases 1–5 and 9–19) and Tech 3342 (cases 1–4); nobody has certified it.
+    **Analyzer** (`Ctrl+Shift+A`, or the button beside the meters), a window of its own for any screen: the spectrum with
+    2,048 to 65,536 points, Hann, Blackman-Harris or flat-top window, averaging, a slope of 3 or 4.5 dB an octave, held peaks,
+    left and right together or apart, the middle or the sides, and a reference curve from any song or from the curve as it is,
+    at the same loudness if you like; a spectrogram; the phase between left and right at each frequency, with a goniometer; and a
+    histogram of the levels with the crest factor. A full-scale sine reads 0 dB: with the flat-top window tones read within
+    0.03 dB at their line, at every size.
+    **Compare and take notes** (`Ctrl+Shift+C`, the Compare button, or *Compare these* on songs you right-click): up to four
+    versions (A to D) in memory, switched with `1` to `4` at the same place or each at its own, in a crossfade of 8 ms that
+    begins with the next buffer; each turned down to the quietest one's loudness (EBU R 128), and lined up with A to the sample,
+    or moved by a millisecond or a sample. The waveform zooms down to single samples; drag over it for a stretch to loop with
+    exact edges. Notes at a moment (`N`) or about a stretch (`R`) stay with each file and can be copied, saved as text or CSV, or
+    printed. A blind test (ABX) says how likely your score would be by guessing.
+    **Export and check** (`Ctrl+Shift+X`, the Deliver button, or *Export as you hear it* on songs you right-click): songs as you
+    hear them (equalizer, parametric filters, enhancements, loudness matching; balance, mono and crossfeed if you like), faster
+    than they play, as WAV, FLAC, AIFF, MP3, AAC or Opus, at the rate and bits you choose, with TPDF or shaped dither; or to a
+    loudness target with a true-peak ceiling, turned down or limited (at four times the rate), one gain for an album if asked.
+    Tags, cover and ISRC are kept; WAV can be Broadcast WAV and carry your notes as cue points; names follow a pattern.
+    Originals are never overwritten, unless you ask, and then each is kept beside it first. An export and what you hear are the
+    same to the sample. *Check files* looks at files or whole folders for clipping, dropouts, clicks, DC offset, silence at the
+    ends, opposite phases, what mono loses, bits that aren't used, lossless files made from lossy ones and files made from a lower
+    rate, and against a profile (streaming, Apple Music, EBU R 128, ATSC A/85, CD master); the report can be saved as CSV or PDF
+    with your name on it.
   - **Stage:** a map of your albums over the screen saver's world: a panel for each folder or genre, with a picture of what's in it. A click on a folder opens its songs: the chosen one large on a line that stays, the others glide past it (wheel, touchpad, arrows, dragging), folders in it to the right, the way back to the left. A click on an album takes the camera to one
     of 16 angles, the lights take its colour, and its cover flies into the card. Now playing
     takes the whole window: pillars follow the spectrum, strings sound with the notes, fog breathes with the bass, and the angle
     changes with each song and beat. Controls go as in movie mode.
 - A video pauses the music; back on the Music tab it goes on. Opening songs from Explorer leads here.
 
-Not in it yet: changing tags, lyrics and album data from the web, similar songs, CDs, podcasts, ASIO. Ratings and playlists aren't part
-of the settings backup.
+Not in it: lyrics from the web, scrobbling (ListenBrainz, Last.fm), CDs, podcasts. Ratings and playlists aren't part of the settings backup.
+
+### Tag editor
+
+`Ctrl+Shift+T`, *Music → Edit tags…*, or *Edit tags…* on songs you right-click (not on the songs of a CUE sheet).
+
+- **One song or thousands:** the list of files at the left, the fields of those chosen at the right. A field that's the same in all
+  shows it; one that isn't says "(different in each)" and stays as it is in each unless you type. What's waiting to be saved is bold
+  and orange; ↺ beside a field keeps it as it was. Title, artists, album, numbers, year, genre, composer, lyricist, conductor,
+  performers ("Name (instrument)", one a line), work, movement, comment, lyrics, BPM, key, MusicBrainz ids, and the cover (choose,
+  paste, remove). A field a kind of file can't have is greyed.
+- **Tools:** tags from file names (`%artist% - %title%`, with a preview of how many fit), file names from tags (lyrics files beside a
+  song go with it), find and replace (in one field or every text field, as words or a regular expression), and numbering tracks in the
+  order shown.
+- **Save** (`Ctrl+S`) writes each file as a copy beside it, writes the tags into the copy, reads it back and checks that the tags
+  are what was asked for, that the sound is as long as before, and that the old file can be made again from the new one; only then
+  does it put the copy in the file's place. A power cut, a full disk or a crash at any moment
+  leaves every file as it was or as written, never half of each; the next start finishes or undoes what was under way. The song
+  that's playing is let go, written, and goes on from where it was. Ratings, plays, playlists and notes follow a file to its new name.
+- **History:** every save can be undone, to the byte, even after a restart; an undo can be done again. A file changed elsewhere since
+  isn't touched. What's kept costs about as much as the tags that changed; *Settings → Music → Tag changes* lets go of it after a
+  number of days (7 to 365), or never.
+- **Look up online…** (off until *Settings → Music → Online* switches it on, and asked each time): finds the album on MusicBrainz by
+  its name and artist, matches each file to a track by its number, name and length (and says how sure), and fills in names,
+  numbers, year, composer, work, conductor, performers, MusicBrainz ids and the cover from the Cover Art Archive, for you to look at
+  and save. With an AcoustID key of your own it can also recognise a song by its sound. What's sent is said in the window: the album's
+  name and artist, or a song's fingerprint and length; Lyrelight names itself (its name, version and this project's page) and nothing
+  about you. MusicBrainz is asked at most once a second, AcoustID three times; answers are kept a while, so asking again costs nothing.
+
+## Menus
+
+Every menu (File, Edit, Playback, Audio, Subtitles, View, Tools, Music, Help) is behind **☰** at the start of the tabs. `Alt` by
+itself or `F10` opens it from the keyboard, and `Alt` with a menu's letter opens that menu at once (`Alt+F`: File), as a menu bar
+would.
+
+## Settings
+
+*Tools → Settings…*, `Ctrl+,` or the **Settings** button at the right end of the tabs: every setting in one window, with a search
+box. Pages: General (startup intro, starting with Windows, closing to the notification area, updates, above other windows,
+animations, media keys, default player, backup), Videos, Picture, Sound,
+Subtitles and captions, Music (where to look, look, where it plays, loudness, overlap, balance, short sounds, alike names, lone
+songs, works from titles, tag changes, online), Media browser (where to look,
+picture size), Screen saver, and the five Accessibility pages (`Ctrl+U` opens them). Every change counts at once. The menus and
+the enhancements panel change the same settings, and the window follows them.
+
+**Animations** (*Settings → General*): pages fade in as they come up, panels slide in from their edge, menus and lists drop into
+place, the line under the tabs slides along and the mouse wheel glides lists and pages. Nothing waits for them: a key, a click or
+the wheel finishes whatever is still moving. *Like Windows* follows Windows' animation effects; *Off* is the same as *Less motion*
+under Accessibility. Speed: slower, usual or quicker; smooth scrolling can be switched off by itself.
 
 ## On top, and settings backup
 
@@ -333,6 +528,18 @@ of the settings backup.
 - *Tools → Back up settings…* writes settings, places, favourites and the queue to a file; *Restore settings…* takes the parts
   you choose from one. A file can't change where updates come from or where things are saved, and can't add folders on other
   computers.
+
+## In the notification area, and starting with Windows
+
+Both off until you switch them on, in *Settings → General*.
+
+- **Keep Lyrelight running in the notification area:** closing the window with × or `Alt+F4` hides it there, by the clock, and
+  whatever plays goes on: songs, the queue, playlists, a video's sound. A click on the icon brings the window back (with the other
+  Lyrelight windows that were open); its menu plays, pauses, goes to the next or the one before, and quits. *File → Exit* always
+  quits. Opening Lyrelight again, or a file with it, while it waits there brings that window back instead of a second Lyrelight.
+- **Start Lyrelight when you sign in to Windows:** in the notification area, minimized, or in its window, as you choose. It's
+  listed with Windows' startup apps (*Settings → Apps → Startup*, Task Manager), where it can be switched off as well; uninstalling
+  Lyrelight takes it away.
 
 ## Startup intro
 
@@ -348,7 +555,7 @@ light rise from its middle, lights and cubes, some solid and some of glass, floa
 into it. It's a 72-second loop without a seam. The pillars near the middle are the videos you watched lately, taller the longer.
 To wake up, the camera goes up again, the lights gather and lead it down into the abyss, and the player fades back in.
 
-- It starts after a minute without mouse or keyboard when no video is open or the video has ended, also over the media browser,
+- It starts after two minutes without mouse or keyboard when no video is open or the video has ended, also over the media browser,
   and after five minutes of pause. Any key, click or movement ends it and does nothing else; a second one hurries it.
 - **Movie mode:** it follows a few seconds after the last film, when the queue has run out. *Up next* and *Are you still
   watching?* come first.
@@ -358,15 +565,17 @@ To wake up, the camera goes up again, the lights gather and lead it down into th
   context menu. A film waits until you're back, music plays on.
 - **On the Stage** everything in front fades and the scene itself fills the screen, moving to the music, with another camera angle
   now and then. There it also starts by itself while music plays, but not over lyrics.
-- It fills the whole screen and gives the window back while all is dark. By itself it does so only if Lyrelight is the window in
-  front. *View → Screen saver → Fill the whole screen* turns that off. Volume and media keys don't end it.
+- By itself it starts only if Lyrelight is the window you chose last and no other program's window is above it on that monitor.
+  It ends when another program is chosen.
+- It fills the whole screen and gives the window back while all is dark. *View → Screen saver → Fill the whole screen* turns
+  that off. Volume and media keys don't end it.
 - While it's on, neither the screen nor the PC goes to sleep.
 - *View → Screen saver* turns the automatic start off and sets the time (30 seconds to 10 minutes). With less movement set in
   Windows or under *Accessibility*, it fades in and the camera stands still.
 
 ## Accessibility
 
-*Tools → Accessibility…* or `Ctrl+U`. Everything there works in the whole player, at once, and stays.
+*Tools → Accessibility…* or `Ctrl+U`: the accessibility pages of the settings. Everything there works in the whole player, at once, and stays.
 
 - **Seeing:** text and buttons from 100 to 200 % (or as set in Windows), high contrast, less motion, filters for green-, red-
   and blue-weak colour vision and greyscale, dimming of flashing lights.
@@ -416,6 +625,7 @@ Press `F1` in the app for the full list.
 
 | Keys | Action |
 |---|---|
+| `Alt`, `F10`, `Alt`+letter | The menu (☰), or one of its menus |
 | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Media browser / player / music |
 | `Ctrl+F`, `F5`, `Ctrl+wheel` | In the media browser: search, rescan, thumbnail size |
 | `Space` / `K` | Play / pause |
@@ -431,6 +641,7 @@ Press `F1` in the app for the full list.
 | `T`, `Q`, `E`, `W` | Movie mode, queue, enhancements, mini player |
 | `0` to `9`, `J` / `L`, `S` | In movie mode: jump to 0 to 90 %, skip back / forward, skip intro or credits |
 | `,` / `.` | One frame back / forward |
+| `Ctrl+,` | Settings |
 | `Ctrl+U` | Accessibility |
 | `Shift+E` | Equalizer |
 | `Shift+S` | Screen saver |
@@ -438,6 +649,13 @@ Press `F1` in the app for the full list.
 | `Ctrl+Shift+L` | Open a web link |
 | Music: `Space`, `Shift+N` / `P`, `Ctrl+←/→`, `Ctrl+↑/↓` | Play, next / previous song, 5 seconds, volume |
 | Music: `T`, `Ctrl+L`, `Q`, `E`, `W`, `F` | Now playing, lyrics, queue, enhancements, mini player, full screen |
+| Music: `Ctrl+Shift+T` | Edit tags: one song or thousands; every change can be undone |
+| Music: `Ctrl+Shift+A` | Analyzer |
+| Music: `Ctrl+Shift+C` | Compare and take notes |
+| Music: `Ctrl+Shift+X` | Export as you hear it, check files |
+| Music: `Ctrl+Shift+R` | Processors: the enhancements with their real settings, curves, undo |
+| Music: `Ctrl+Shift+Y` | Listening diary: a day, week, month or year; the year in review |
+| Music: `Ctrl+Shift+M`, `Ctrl+Shift+D` | Monitor section (in it: `D` dim, `M` silent, `R` reference level, `1`–`5` stereo, mono, sides, left, right, `X` exchange, `L` turn the left over); dim |
 | `Ctrl+Alt+1` / `2` / `3` | Library, Studio, Stage |
 | `Ctrl+Shift+F`, `Ctrl+Shift+W` | Favourite, watch list |
 | `Tab`, `F6` | Next control, next part of the window |
@@ -481,8 +699,19 @@ egplayer/
   segments.py      intros and credits, by chapters or audio fingerprints
   comfort.py       dimmed monitors, sleep timer, skip buttons, "still watching?", the kept queue
   mediakeys.py     Windows' media controls and media keys
+  tray.py          the icon in the notification area, starting with Windows, a second start handing over
+  music/loudness.py Studio's meters; shell/egmeter.h measures in the engine
+  music/analyzer.py the analyzer's window; shell/egana.h its spectra in the engine
+  music/compare.py versions compared, notes, the blind test; shell/egcmp.h plays them from memory
+  music/deliver.py exporting and checking; deliver_window.py its window; shell/egcheck.h finds faults
+  music/processors.py the engineer's view of the enhancements: curves, meters, chains
+  music/monitor.py the monitor section; shell/egasio.h ASIO in the engine, with two headers of Steinberg's SDK in shell/asio
+  music/shuffles.py every song, chosen albums or groups, Surprise me; shuffle_window.py the window to choose them in
   saver.py         the screen saver and the intro: the scene (OpenGL), the transition, when it starts
-  corner.py        the buttons for the screen saver and full screen
+  infront.py       whether Lyrelight is the window in front on its monitor
+  settings_dialog.py the settings window: every setting, with a search
+  corner.py        the buttons for the menu (☰), the screen saver and full screen
+  motion.py        how it moves: Windows 11's timings and curves, page fades, pop-ups, smooth scrolling
   music/           the Music tab: engine.py (the sound engine), tags.py, scan.py (a process of its own), db.py (SQLite, filters),
                    player.py (queue and playback), lyrics.py, covers.py, analysis.py, page.py, looks.py, side.py,
                    now.py, stage.py, flow.py (the list of songs), stagefx.py and shots.py (animations, camera), bare.py (the Stage as a screen saver), details.py, enhance.py and fxpanel.py, views.py, ui.py
@@ -543,5 +772,6 @@ The licences of everything it comes with are in [tools/licenses](tools/licenses)
 
 It bundles GPL builds of libmpv ([shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake))
 and FFmpeg ([BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds)), and uses Qt for Python
-(LGPL) and mutagen (GPL 2 or later) for music tags. Automatic captions use whisper.cpp, Silero VAD and OpenAI's Whisper models, all MIT
+(LGPL) and mutagen (GPL 2 or later) for music tags. ASIO uses two headers of Steinberg's ASIO SDK, under its GPL 3 licence; ASIO is a
+trademark of Steinberg Media Technologies GmbH. Automatic captions use whisper.cpp, Silero VAD and OpenAI's Whisper models, all MIT
 ([notices](tools/whisper-licenses.txt)).

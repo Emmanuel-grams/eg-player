@@ -8,7 +8,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
                                QPushButton, QScrollArea, QSlider, QStackedWidget, QStyle, QStyledItemDelegate, QToolButton, QVBoxLayout, QWidget)
 
-from .. import access, slidepanel, theme
+from .. import access, motion, slidepanel, theme
 from . import enhance as fx
 from .tags import fold
 from .ui import SELECT, button, count, elide, font
@@ -42,7 +42,7 @@ class FxDelegate(QStyledItemDelegate):
             p.setPen(QColor(theme.TEXT_DIM))
             p.drawText(r.adjusted(14, 6, -10, 0), int(Qt.AlignLeft | Qt.AlignVCenter), str(ix.data()))
             return
-        e, f = fx.BY_KEY[key], self.panel.fx
+        e, f = fx.find(key), self.panel.fx
         item = f.get(key)
         on = item is not None and item.on
         if o.state & (QStyle.State_Selected | QStyle.State_MouseOver) or on:
@@ -112,7 +112,7 @@ class Knob(QSlider):
     def __init__(self, panel, key: str, i: int):
         super().__init__(Qt.Horizontal)
         self.panel, self.key, self.i = panel, key, i
-        self.s = fx.BY_KEY[key].sliders[i]
+        self.s = fx.find(key).sliders[i]
         self.setRange(0, 1000)
         self.setPageStep(50)
         self.setSingleStep(10)
@@ -124,7 +124,7 @@ class Knob(QSlider):
         if s.log:
             return s.low * (s.high / s.low) ** x
         y = s.low + (s.high - s.low) * x
-        return float(round(y)) if s.unit == "" else y
+        return float(round(y)) if s.whole else y
 
     def show_value(self, y: float):
         s = self.s
@@ -149,10 +149,10 @@ class Card(QFrame):
     def __init__(self, panel, key: str, movable: bool):
         super().__init__()
         self.panel, self.key = panel, key
-        e = fx.BY_KEY[key]
+        e = fx.find(key)
         self.setObjectName("fxCard")
         self.setStyleSheet(f"QFrame#fxCard {{ background: {theme.PANEL_2}; border: 1px solid {theme.BORDER}; border-radius: 6px; }}")
-        self.on = QCheckBox(e.name)
+        self.on = QCheckBox(fx.title_of(key))
         self.on.setFont(font(13, QFont.DemiBold))
         self.on.clicked.connect(self._on)
         h = QHBoxLayout()
@@ -185,7 +185,20 @@ class Card(QFrame):
         l.setSpacing(3)
         l.addLayout(h)
         self.knobs: list[tuple[Knob, QLabel]] = []
-        for i, s in enumerate(e.sliders):
+        self.summary = None
+        if e.pro:   # a processor for engineers: its settings are in the Processors window
+            self.summary = QLabel("")
+            self.summary.setWordWrap(True)
+            self.summary.setProperty("dim", True)
+            l.addWidget(self.summary)
+            o = QPushButton("Open in Processors")
+            o.setToolTip("Its settings and curve, in the engineer's view (Ctrl+Shift+R)")
+            o.clicked.connect(lambda: panel.page.show_processors(key))
+            row = QHBoxLayout()
+            row.addWidget(o)
+            row.addStretch(1)
+            l.addLayout(row)
+        for i, s in enumerate([] if e.pro else e.sliders):
             k, v, n = Knob(panel, key, i), QLabel(""), QLabel(s.name)
             n.setProperty("dim", True)
             n.setFixedWidth(84)
@@ -199,6 +212,13 @@ class Card(QFrame):
             row.addWidget(v)
             l.addLayout(row)
             self.knobs.append((k, v))
+        self.found = None
+        if key == fx.REMASTER:   # what it found in the song playing, and does about it
+            self.found = QLabel("")
+            self.found.setWordWrap(True)
+            self.found.setProperty("dim", True)
+            self.found.setAccessibleName("What Remaster does with this song")
+            l.addWidget(self.found)
         self.file = None
         if e.file:
             self.file = QPushButton("Choose a file…")
@@ -221,11 +241,15 @@ class Card(QFrame):
     def refresh(self):
         x = self.panel.fx.get(self.key)
         self.on.setChecked(x is not None and x.on)
-        vals = x.values if x is not None else fx.BY_KEY[self.key].defaults()
+        vals = x.values if x is not None else fx.find(self.key).defaults()
         for (k, v), y in zip(self.knobs, vals):
             k.setEnabled(x is not None)
             k.show_value(y)
             v.setText(k.s.text(y))
+        if self.summary is not None:
+            self.summary.setText(fx.summary(self.key, vals))
+        if self.found is not None:
+            self.found.setText(self.panel.remaster_words())
         if self.file is not None:
             name = x.file.replace("/", "\\").rpartition("\\")[2] if x is not None and x.file else ""
             self.file.setText(name or "Choose a file…")
@@ -264,6 +288,9 @@ class FxPanel(slidepanel.SlidePanel):
         clear = QPushButton("None")
         clear.setToolTip("Takes all of them away")
         clear.clicked.connect(self.fx.clear)
+        pro = QPushButton("Processors…")
+        pro.setToolTip("Every processor with its real settings and units, curves to drag, undo, chains (Ctrl+Shift+R)")
+        pro.clicked.connect(lambda: page.show_processors(self._key if self.tab == 0 else ""))
         row = QHBoxLayout()
         row.setSpacing(10)
         row.addWidget(self.all_on)
@@ -271,6 +298,7 @@ class FxPanel(slidepanel.SlidePanel):
         row.addStretch(1)
         row.addWidget(self.without)
         row.addWidget(clear)
+        row.addWidget(pro)
         self.tabs: list[QToolButton] = []
         tabs = QHBoxLayout()
         tabs.setSpacing(3)
@@ -352,11 +380,17 @@ class FxPanel(slidepanel.SlidePanel):
         self.save.clicked.connect(self.save_set)
         sl.addWidget(self.sets, 1)
         sl.addWidget(self.save)
-        self.body = QStackedWidget()
+        self.body = motion.pages(QStackedWidget(), 6)
         for w in (a, sc, s, self.none):
             self.body.addWidget(w)
         self.load = QLabel("")
         self.load.setProperty("dim", True)
+        export = QPushButton("Export as you hear it…")
+        export.setToolTip("Saves the song playing (or others you add) to a file with these enhancements on (Ctrl+Shift+X)")
+        export.clicked.connect(self._export)
+        foot = QHBoxLayout()
+        foot.addWidget(self.load, 1)
+        foot.addWidget(export)
         l = QVBoxLayout(self)
         l.setContentsMargins(14, 12, 12, 10)
         l.setSpacing(9)
@@ -364,15 +398,35 @@ class FxPanel(slidepanel.SlidePanel):
         l.addLayout(row)
         l.addLayout(tabs)
         l.addWidget(self.body, 1)
-        l.addWidget(self.load)
+        l.addLayout(foot)
         self._key = ""
         self.tab = 0
         self._timer = QTimer(self, interval=500, timeout=self._load)
         self.fx.changed.connect(self.refresh)
         self.fx.tuned.connect(self._tuned)
+        page.remasterChanged.connect(self._remastered)
         self.fill()
         self.show_tab(0)
         access.make_keyboard(self)
+
+    def remaster_words(self) -> str:
+        found, p = self.page.remaster_now()
+        if self.player.now() is None:
+            return "Mends what it finds in each song as it plays."
+        x = self.fx.get(fx.REMASTER)
+        if x is None or not x.on or not self.fx.on:
+            return "Off."
+        from .remaster import summary
+        return summary(found, p)
+
+    def _remastered(self):
+        for c in [getattr(self, "card", None)] + list(getattr(self, "cards", {}).values()):
+            if c is not None and c.key == fx.REMASTER:
+                c.refresh()
+
+    def _export(self):
+        r = self.player.now()
+        self.page.show_deliver([r.path] if r is not None else None)
 
     # ---- showing
     def on_open(self):
@@ -423,7 +477,7 @@ class FxPanel(slidepanel.SlidePanel):
             k = it.data(KEY)
             if k:
                 x = self.fx.get(k)
-                it.setData(Qt.AccessibleTextRole, f"{fx.BY_KEY[k].name}, {'on' if x is not None and x.on else 'off'}")
+                it.setData(Qt.AccessibleTextRole, f"{fx.find(k).name}, {'on' if x is not None and x.on else 'off'}")
 
     def refresh(self):
         n = len([x for x in self.fx.items if x.on])
@@ -471,7 +525,7 @@ class FxPanel(slidepanel.SlidePanel):
         self.sets.clear()
         rows = [(n, [x.key for x in i], True) for n, i in sorted(self.fx.own.items())] + [(n, [x[0] for x in i], False) for n, i in fx.SETS]
         for n, keys, own in rows:
-            it = QListWidgetItem(f"{n}\n{', '.join(fx.BY_KEY[k].name.lower() for k in keys)}")
+            it = QListWidgetItem(f"{n}\n{', '.join(fx.title_of(k).lower() for k in keys)}")
             it.setData(KEY, n)
             it.setData(KEY + 1, own)
             if own:
@@ -498,12 +552,12 @@ class FxPanel(slidepanel.SlidePanel):
         had = self.fx.get(key)
         if had is not None and had.on:
             self.fx.remove(key)
-            access.announce(self, f"{fx.BY_KEY[key].name} off")
+            access.announce(self, f"{fx.find(key).name} off")
         elif self.fx.add(key) is None:
             self.page.tell(f"No more than {fx.MOST} at once.")
         else:
-            access.announce(self, f"{fx.BY_KEY[key].name} on")
-            if fx.BY_KEY[key].file and not self.fx.get(key).file:
+            access.announce(self, f"{fx.find(key).name} on")
+            if fx.find(key).file and not self.fx.get(key).file:
                 QTimer.singleShot(0, lambda: self.choose_file(key))
 
     def star(self, key: str):

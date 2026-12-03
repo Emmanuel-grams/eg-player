@@ -80,6 +80,9 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 
 [Registry]
 #include "assoc.iss"
+; "Start Lyrelight when you sign in to Windows" (Settings, General) writes these for the user; they go with the app
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Lyrelight"; Flags: uninsdeletevalue dontcreatekey
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; ValueType: none; ValueName: "Lyrelight"; Flags: uninsdeletevalue dontcreatekey
 
 [Run]
 Filename: "{app}\{#AppExe}"; Parameters: "--make-default"; Description: "Open {#AppName} and make it the default video player"; Flags: nowait postinstall skipifsilent; Tasks: makedefault

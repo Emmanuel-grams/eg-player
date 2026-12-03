@@ -5,15 +5,20 @@
  */
 #include <xmmintrin.h>
 
-#define FXP 40
+#define FXP 64
 #define FXN 64
 #define FXMAX 64
 #define FXMEM 40
+#define FX_WHERE 56            /* settings every one has: where it works (both, middle, sides, left, right, middle and sides as a pair) */
+#define FX_DELTA 57            /* and how much of only what it changes is heard */
+#define EQN 13
 
 enum { FX_EQ, FX_DYN, FX_SUB, FX_PBASS, FX_EXC, FX_SHAPE, FX_CRUSH, FX_COMP, FX_MB, FX_GATE, FX_LIMIT, FX_TRANS, FX_AGC, FX_WIDE, FX_HAAS, FX_PSEUDO,
        FX_SPK, FX_ORBIT, FX_CENTER, FX_XTC, FX_VERB, FX_SPRING, FX_REVERSE, FX_DELAY, FX_TAPS, FX_CHORUS, FX_PHASER, FX_TREM, FX_ROTARY, FX_SHIFT,
-       FX_FILTER, FX_RESON, FX_NOISE, FX_WOW, FX_CLICK, FX_HUM, FX_DENOISE, FX_PITCH, FX_SPECTRAL, FX_CONV, FX_ALIGN, FX_HARM, FX_STUTTER, FX_CLOUD, FX_TYPES };
+       FX_FILTER, FX_RESON, FX_NOISE, FX_WOW, FX_CLICK, FX_HUM, FX_DENOISE, FX_PITCH, FX_SPECTRAL, FX_CONV, FX_ALIGN, FX_HARM, FX_STUTTER, FX_CLOUD,
+       FX_PCOMP, FX_PLIMIT, FX_LPEQ, FX_TYPES };
 
+typedef struct { double *b; int n, w; } Line;   /* a delay, its length a power of two */
 typedef struct Fx Fx;
 struct Fx {
     int id, type, rate, lat, moving, fresh, broken, nmem;
@@ -24,7 +29,16 @@ struct Fx {
     double quiet;              /* 0: nothing plays, so noises are silent, too */
     double *ir;                /* of the convolver: what was given to it */
     int ir_n, ir_rate;
+    /* for the engineer's view, since it was last read: the most it took away or added (dB, up to four bands), the highest peaks
+       in and out; and the level its detector sees now (dB) */
+    double gr[4], pk_in, pk_out, lvl;
+    volatile LONG taken;
+    LONG seen;
+    Line dl[2];                /* what came in, as late as what goes out: for where it works and for only what it changes */
+    Fx *was;                   /* the one it takes over from, side by side, while `xf` goes from 0 to 1 */
+    double xf;
 };
+static inline void fx_gr(Fx *f, int k, double db) { if (fabs(db) > fabs(f->gr[k])) f->gr[k] = db; }
 
 static void *fx_mem(Fx *f, size_t n) {
     void *p = f->nmem < FXMEM ? calloc(1, n) : NULL;
@@ -64,7 +78,6 @@ static Biquad bq2(int type, double f, double g, double q, double rate) {   /* 6 
 static inline double op(double *z, double k, double x) { return *z += k * (x - *z); }   /* one pole low */
 static double opk(double f, double rate) { return f >= rate * .45 ? 1 : 1 - exp(-2 * PI * f / rate); }
 
-typedef struct { double *b; int n, w; } Line;   /* a delay, its length a power of two */
 static void line_init(Fx *f, Line *d, double seconds) {
     int n = 64;
     while (n < seconds * f->rate + 8) n <<= 1;
@@ -159,53 +172,71 @@ static void stft_run(Fx *f, Stft *s, double *b, int n, void (*work)(Fx *, Stft *
     }
 }
 
-/* four times as many samples, for what bends the wave: what it makes beyond hearing doesn't fold back */
-#define OST 48
-typedef struct { double co[OST], up[2][OST], dn[2][OST]; int ui[2], di[2], k; } Over;
-static void over_init(Over *o, int rate) {
-    o->k = rate > 100000 ? 1 : 4;
-    double sum = 0;
-    for (int i = 0; i < OST; i++) {
-        double x = i - (OST - 1) / 2.0, fc = .46 / o->k, w = .42 - .5 * cos(2 * PI * (i + .5) / OST) + .08 * cos(4 * PI * (i + .5) / OST);
+/* k times as many samples (1 to 16), for what bends the wave: what it makes beyond hearing doesn't fold back. One filter both ways, a
+   Kaiser window (80 dB) on the ideal one, k * OVM + 1 taps long: up and down together are late by OVM frames exactly, so what isn't
+   bent can be made as late and nothing smears. `choice`: 0 as it comes (four times, none above 100 kHz), 1 none, 2, 4, 8 or 16 times. */
+#define OVM 24
+#define OVK 16
+#define OVL (OVK * OVM + 1)
+typedef struct { int k, L, ui[2], di[2]; double co[OVL + OVK], up[2][2 * (OVM + 1)], dn[2][2 * OVL]; } Over;
+static double kaiser_i0(double x) {
+    double sum = 1, t = 1;
+    for (int i = 1; i < 60; i++) { t *= x / (2.0 * i); sum += t * t; if (t * t < 1e-17 * sum) break; }
+    return sum;
+}
+static void over_init(Over *o, int rate, int choice) {
+    static const int K[6] = {4, 1, 2, 4, 8, 16};
+    o->k = choice <= 0 || choice > 5 ? (rate > 100000 ? 1 : 4) : K[choice];
+    o->L = o->k * OVM + 1;
+    if (o->k == 1) return;
+    double fc = .5 / o->k, c = (o->L - 1) / 2.0, beta = 7.857, sum = 0, i0 = kaiser_i0(beta);
+    for (int i = 0; i < OVL + OVK; i++) o->co[i] = 0;
+    for (int i = 0; i < o->L; i++) {
+        double x = i - c, r = x / c, w = kaiser_i0(beta * sqrt(fmax(0, 1 - r * r))) / i0;
         o->co[i] = (fabs(x) < 1e-9 ? 2 * fc : sin(2 * PI * fc * x) / (PI * x)) * w;
         sum += o->co[i];
     }
-    for (int i = 0; i < OST; i++) o->co[i] /= sum;
+    for (int i = 0; i < o->L; i++) o->co[i] /= sum;
 }
 static inline void over_up(Over *o, int c, double x, double *out) {
     if (o->k == 1) { out[0] = x; return; }
-    int K = OST / 4;
-    o->ui[c] = o->ui[c] ? o->ui[c] - 1 : K - 1;
-    o->up[c][o->ui[c]] = x;
-    for (int ph = 0; ph < 4; ph++) {
+    int N = OVM + 1, k = o->k;
+    o->ui[c] = o->ui[c] ? o->ui[c] - 1 : N - 1;
+    o->up[c][o->ui[c]] = o->up[c][o->ui[c] + N] = x;
+    const double *h = o->up[c] + o->ui[c];          /* h[t]: t frames ago */
+    for (int ph = 0; ph < k; ph++) {
         double s = 0;
-        for (int i = 0, j = o->ui[c]; i < K; i++, j = j + 1 == K ? 0 : j + 1) s += o->up[c][j] * o->co[i * 4 + ph];
-        out[ph] = s * 4;
+        for (int t = 0; t < N; t++) s += h[t] * o->co[ph + k * t];
+        out[ph] = s * k;
     }
 }
 static inline double over_down(Over *o, int c, const double *in) {
     if (o->k == 1) return in[0];
+    int L = o->L;
     double s = 0;
-    for (int ph = 0; ph < 4; ph++) {
-        o->di[c] = o->di[c] ? o->di[c] - 1 : OST - 1;
-        o->dn[c][o->di[c]] = in[ph];
+    for (int ph = 0; ph < o->k; ph++) {
+        o->di[c] = o->di[c] ? o->di[c] - 1 : L - 1;
+        o->dn[c][o->di[c]] = o->dn[c][o->di[c] + L] = in[ph];
+        if (ph == 0) {                              /* only as far as the first of the new ones, so it's late by whole frames */
+            const double *u = o->dn[c] + o->di[c];
+            for (int i = 0; i < L; i++) s += o->co[i] * u[i];
+        }
     }
-    for (int i = 0, j = o->di[c]; i < OST; i++, j = j + 1 == OST ? 0 : j + 1) s += o->dn[c][j] * o->co[i];
     return s;
 }
-static int over_lat(const Over *o) { return o->k == 1 ? 0 : (OST - 1) / 4; }
+static int over_lat(const Over *o) { return o->k == 1 ? 0 : OVM; }
 
 #define ST(T) T *s = f->st
 #define EACH for (int i = 0; i < n; i++)
 #define P f->p
 
 /* ================================================================== the processors */
-/* ---- equalizer: 0 where (both, middle, sides, left, right) 1 gain, then kind, Hz, dB, Q for up to nine */
-typedef struct { Biquad c[9]; double z[9][2][2]; int n; double g; } SEq;
+/* ---- equalizer: 0 where (both, middle, sides, left, right) 1 gain, then kind, Hz, dB, Q for up to thirteen */
+typedef struct { Biquad c[EQN]; double z[EQN][2][2]; int n; double g; } SEq;
 static void eq_set(Fx *f) {
     ST(SEq);
     s->n = 0;
-    for (int i = 0; i < 9; i++) {
+    for (int i = 0; i < EQN; i++) {
         double *q = P + 2 + i * 4;
         if (q[0] >= 0 && q[3] > 0 && (q[2] != 0 || q[0] == 3 || q[0] == 4 || q[0] >= 6)) s->n = i + 1;
         s->c[i] = q[0] < 0 || q[3] <= 0 ? (Biquad){1, 0, 0, 0, 0} : bq2((int)q[0], q[1], q[2], q[3], f->rate);
@@ -238,6 +269,8 @@ static void dyn_run(Fx *f, double *b, int n) {
             if (P[5] < 0) g = d > 0 ? -fmin(-P[5], d * P[4]) : 0;
             else { g = d < 0 ? fmin(P[5], -d * P[4]) : 0; double fl = todb(s->env); if (fl < -60) g *= clampd((fl + 75) / 15, 0, 1); }
             s->g += (g - s->g) * .3;
+            fx_gr(f, 0, s->g);
+            f->lvl = todb(s->env);
             s->c = bq2((int)P[2], P[0], s->g, P[2] == 0 ? P[1] : .7, f->rate);
         }
         b[i * 2] = bq(&s->c, s->z[0], b[i * 2]); b[i * 2 + 1] = bq(&s->c, s->z[1], b[i * 2 + 1]);
@@ -275,23 +308,29 @@ static void pb_run(Fx *f, double *b, int n) {
         }
     }
 }
-/* ---- new treble out of the old: 0 Hz 1 drive 2 amount 3 even */
-typedef struct { Biquad hp, hp2; double z[2][2], z2[2][2]; Over o; } SExc;
-static void exc_set(Fx *f) { ST(SExc); if (!s->o.k) over_init(&s->o, f->rate); s->hp = bq2(4, P[0], 0, .7, f->rate); s->hp2 = bq2(4, P[0] * 1.15, 0, .7, f->rate); }
+/* ---- new treble out of the old: 0 Hz 1 drive 2 amount 3 even 4 oversampling */
+typedef struct { Biquad hp, hp2; double z[2][2], z2[2][2]; Over o; Line dry[2]; } SExc;
+static void exc_set(Fx *f) {
+    ST(SExc);
+    if (!s->o.k) { over_init(&s->o, f->rate, (int)P[4]); line_init(f, &s->dry[0], .004); line_init(f, &s->dry[1], .004); f->lat = over_lat(&s->o); }
+    s->hp = bq2(4, P[0], 0, .7, f->rate); s->hp2 = bq2(4, P[0] * 1.15, 0, .7, f->rate);
+}
 static void exc_run(Fx *f, double *b, int n) {
     ST(SExc);
+    int lat = over_lat(&s->o);
     EACH for (int c = 0; c < 2; c++) {
-        double u[4], x = bq(&s->hp, s->z[c], b[i * 2 + c]) * P[1];
+        double u[OVK], d = b[i * 2 + c], x = bq(&s->hp, s->z[c], d) * P[1];
+        line_put(&s->dry[c], d);
         over_up(&s->o, c, x, u);
         for (int k = 0; k < s->o.k; k++) u[k] = (1 - P[3]) * tanh(u[k]) + P[3] * (u[k] > 0 ? u[k] / (1 + u[k]) : u[k] * .4) ;
-        b[i * 2 + c] += bq(&s->hp2, s->z2[c], over_down(&s->o, c, u)) * P[2];
+        b[i * 2 + c] = (lat ? line_get(&s->dry[c], lat + 1) : d) + bq(&s->hp2, s->z2[c], over_down(&s->o, c, u)) * P[2];
     }
 }
-/* ---- bends the wave: 0 kind 1 drive 2 bias 3 low pass 4 mix 5 gain 6 only above Hz */
-typedef struct { Over o; Biquad lp; double z[2][2], dc[2], lx[2], hz[2]; Line dry[2]; } SShape;
+/* ---- bends the wave: 0 kind 1 drive 2 bias 3 low pass 4 mix 5 gain 6 only above Hz 7 oversampling */
+typedef struct { Over o; Biquad lp; double z[2][2], dc[2], lx[2], hz[2], hz2[2]; Line dry[2]; } SShape;
 static void shape_set(Fx *f) {
     ST(SShape);
-    if (!s->o.k) { over_init(&s->o, f->rate); line_init(f, &s->dry[0], .002); line_init(f, &s->dry[1], .002); }
+    if (!s->o.k) { over_init(&s->o, f->rate, (int)P[7]); line_init(f, &s->dry[0], .004); line_init(f, &s->dry[1], .004); f->lat = over_lat(&s->o); }
     s->lp = bq2(3, P[3] > 0 ? P[3] : f->rate, 0, .7, f->rate);
 }
 static inline double bend(int k, double x) {
@@ -314,14 +353,14 @@ static void shape_run(Fx *f, double *b, int n) {
     int kind = (int)P[0], lat = over_lat(&s->o);
     double d = dbl(P[1]), g = dbl(P[5]), hk = P[6] > 0 ? opk(P[6], f->rate) : 0, R = 1 - 2 * PI * 8 / f->rate, off = bend(kind, P[2]);
     EACH for (int c = 0; c < 2; c++) {
-        double x = b[i * 2 + c], low = hk > 0 ? op(&s->hz[c], hk, x) : 0, u[4];
+        double x = b[i * 2 + c], low = hk > 0 ? op(&s->hz[c], hk, x) : 0, u[OVK];
         line_put(&s->dry[c], x);
         over_up(&s->o, c, (x - low) * d, u);
         for (int k = 0; k < s->o.k; k++) u[k] = bend(kind, u[k] + P[2]) - off;
         double y = bq(&s->lp, s->z[c], over_down(&s->o, c, u)), o = y - s->lx[c] + R * s->dc[c];
         s->lx[c] = y; s->dc[c] = o;
-        double dry = lat ? line_get(&s->dry[c], lat + 1) : x;
-        b[i * 2 + c] = dry * (1 - P[4]) + (o * g + low) * P[4];
+        double dry = lat ? line_get(&s->dry[c], lat + 1) : x, dlow = hk > 0 && lat ? op(&s->hz2[c], hk, dry) : low;   /* what isn't bent, as late */
+        b[i * 2 + c] = dry * (1 - P[4]) + (o * g + dlow) * P[4];
     }
 }
 /* ---- fewer bits, fewer samples: 0 bits 1 Hz 2 mix 3 curve */
@@ -347,7 +386,13 @@ static void crush_run(Fx *f, double *b, int n) {
 }
 /* ---- compressor: 0 threshold 1 ratio 2 knee 3 attack 4 release 5 gain 6 mix 7 look ahead ms 8 rms 9 blind below Hz 10 up dB */
 typedef struct { Line d[2]; double env, rms, g, z[2][2]; Biquad hp; } SComp;
-static void comp_set(Fx *f) { ST(SComp); if (!s->d[0].n) { line_init(f, &s->d[0], .022); line_init(f, &s->d[1], .022); } s->hp = bq2(4, P[9] > 5 ? P[9] : 5, 0, .7, f->rate); }
+static void comp_set(Fx *f) {
+    ST(SComp);
+    if (!s->d[0].n) { line_init(f, &s->d[0], .022); line_init(f, &s->d[1], .022); }
+    s->hp = bq2(4, P[9] > 5 ? P[9] : 5, 0, .7, f->rate);
+    double look = P[7] * f->rate / 1000;
+    f->lat = look >= 1 ? (int)lround(look - 1) : 0;
+}
 static double curve(double x, double thr, double ratio, double knee) {   /* how much less, in dB */
     double d = x - thr;
     if (2 * d < -knee) return 0;
@@ -363,6 +408,8 @@ static void comp_run(Fx *f, double *b, int n) {
         double lv = todb(x), g = curve(lv, P[0], P[1], P[2]);
         if (P[10] > 0 && lv < P[0]) g += fmin(P[10], (P[0] - lv) * (1 - 1 / P[1])) * clampd((lv + 70) / 15, 0, 1);
         s->g += (g < s->g ? at : re) * (g - s->g);
+        fx_gr(f, 0, s->g);
+        f->lvl = lv;
         double k = dbl(s->g) * mk;
         if (look >= 1) { line_put(&s->d[0], l); line_put(&s->d[1], r); l = line_get(&s->d[0], look); r = line_get(&s->d[1], look); }
         b[i * 2] = l * (1 - P[6] + k * P[6]); b[i * 2 + 1] = r * (1 - P[6] + k * P[6]);
@@ -391,6 +438,7 @@ static void mb_run(Fx *f, double *b, int n) {
             double sp = k == 0 ? 2.2 : k == 1 ? 1.4 : k == 2 ? 1 : .7, d = todb(lv[k]), g = curve(d, P[3 + k], P[7], 6);
             if (P[14] > 0 && d < P[3 + k]) g += fmin(P[14], (P[3 + k] - d) * (1 - 1 / P[7])) * clampd((d + 72) / 15, 0, 1);
             s->g[k] += tc((g < s->g[k] ? P[8] : P[9]) * sp, f->rate) * (g - s->g[k]);
+            fx_gr(f, k, s->g[k]);
             double m = dbl(s->g[k]) * gain[k];
             o[0] += v[0][k] * (1 - P[15] + m * P[15]); o[1] += v[1][k] * (1 - P[15] + m * P[15]);
         }
@@ -409,6 +457,8 @@ static void gate_run(Fx *f, double *b, int n) {
         if (g >= s->g) s->hold = (int)(P[3] * f->rate / 1000);
         else if (s->hold > 0) { s->hold--; g = s->g; }
         s->g += (g > s->g ? at : re) * (g - s->g);
+        fx_gr(f, 0, s->g);
+        f->lvl = todb(s->env);
         double k = dbl(s->g);
         b[i * 2] *= k; b[i * 2 + 1] *= k;
     }
@@ -426,6 +476,7 @@ static void lim_run(Fx *f, double *b, int n) {
         s->q[s->w] = need; s->w = s->w + 1 == s->n ? 0 : s->w + 1;
         if (need < 1 || s->g < .9999) for (int k = 0; k < s->n; k++) if (s->q[k] < lo) lo = s->q[k];
         s->g += (lo < s->g ? at * 3 : re) * (lo - s->g);
+        fx_gr(f, 0, todb(s->g));
         line_put(&s->d[0], l); line_put(&s->d[1], r);
         l = line_get(&s->d[0], s->n) * s->g; r = line_get(&s->d[1], s->n) * s->g;
         b[i * 2] = clampd(l, -ce, ce); b[i * 2 + 1] = clampd(r, -ce, ce);
@@ -449,6 +500,7 @@ static void tr_run(Fx *f, double *b, int n) {
         s->rf += (x > s->rf ? k1 : k3) * (x - s->rf); s->rs += (x > s->rs ? k1 : k4) * (x - s->rs);
         double a = clampd(20 * log10((s->ef + 1e-6) / (s->es + 1e-6)), 0, 12) / 6, u = clampd(20 * log10((s->rs + 1e-6) / (s->rf + 1e-6)), 0, 18) / 12, g = clampd(P[0] * a + P[1] * u, -24, 18);
         s->g += sm * (g - s->g);
+        fx_gr(f, 0, s->g);
         double k = dbl(s->g);
         b[i * 2] = rest[0] + v[0] * k; b[i * 2 + 1] = rest[1] + v[1] * k;
     }
@@ -463,6 +515,8 @@ static void agc_run(Fx *f, double *b, int n) {
         s->ms += mk * ((a * a + c * c) * .5 - s->ms);
         double lv = 10 * log10(s->ms + 1e-12);
         if (lv > -58) { double g = clampd(P[0] - lv, -P[3], P[2]); s->g += (g < s->g ? gk * 2.5 : gk) * (g - s->g); }
+        fx_gr(f, 0, s->g);
+        f->lvl = lv;
         double k = dbl(s->g);
         b[i * 2] = l * k; b[i * 2 + 1] = r * k;
     }
@@ -1140,11 +1194,9 @@ static void spc_run(Fx *f, double *b, int n) {
 }
 /* ---- a room or device from a recording of it: 0 wet 1 dry 2 late ms */
 typedef struct { Fft t; int n, parts, at, pi; double *hr, *hi, *xr, *xi, *in, *out, *re, *im, *ar, *ai; Line d[2]; } SConv;
-static void conv_set(Fx *f) {
-    ST(SConv);
-    if (s->n || !f->ir || f->ir_n < 1) return;
+static void conv_make(Fx *f, SConv *s, const double *ir, int ir_n) {   /* ir: left and right by turns */
     int B = f->rate > 100000 ? 4096 : f->rate > 50000 ? 2048 : 1024;
-    s->parts = (f->ir_n + B - 1) / B;
+    s->parts = (ir_n + B - 1) / B;
     if (s->parts > 170) s->parts = 170;
     fft_init(f, &s->t, 2 * B);
     size_t m = (size_t)s->parts * 2 * B;
@@ -1157,22 +1209,22 @@ static void conv_set(Fx *f) {
     for (int c = 0; c < 2; c++)
         for (int p = 0; p < s->parts; p++) {
             double *re = s->hr + m * c + (size_t)p * 2 * B, *im = s->hi + m * c + (size_t)p * 2 * B;
-            for (int i = 0; i < B; i++) { int k = p * B + i; re[i] = k < f->ir_n ? f->ir[k * 2 + c] : 0; }
+            for (int i = 0; i < B; i++) { int k = p * B + i; re[i] = k < ir_n ? ir[k * 2 + c] : 0; }
             fft_run(&s->t, re, im, 0);
         }
     s->n = B;
     f->lat = B;
 }
-static void conv_run(Fx *f, double *b, int n) {
-    ST(SConv);
+static void conv_set(Fx *f) { ST(SConv); if (!s->n && f->ir && f->ir_n >= 1) conv_make(f, s, f->ir, f->ir_n); }
+static void conv_go(Fx *f, SConv *s, double *b, int n, double wet, double dry, double late) {
     if (!s->n) return;
     int B = s->n, M = 2 * B;
     size_t m = (size_t)s->parts * M;
     EACH {
         double wl = s->out[s->at * 2], wr = s->out[s->at * 2 + 1];
-        for (int c = 0; c < 2; c++) { line_put(&s->d[c], b[i * 2 + c]); s->in[(B + s->at) * 2 + c] = line_get(&s->d[c], 1 + P[2] * f->rate / 1000); }
+        for (int c = 0; c < 2; c++) { line_put(&s->d[c], b[i * 2 + c]); s->in[(B + s->at) * 2 + c] = line_get(&s->d[c], 1 + late * f->rate / 1000); }
         double dl = line_get(&s->d[0], B + 1), dr = line_get(&s->d[1], B + 1);
-        b[i * 2] = dl * P[1] + wl * P[0]; b[i * 2 + 1] = dr * P[1] + wr * P[0];
+        b[i * 2] = dl * dry + wl * wet; b[i * 2 + 1] = dr * dry + wr * wet;
         if (++s->at == B) {
             s->at = 0;
             double *xr = s->xr + (size_t)s->pi * M, *xi = s->xi + (size_t)s->pi * M;
@@ -1199,6 +1251,7 @@ static void conv_run(Fx *f, double *b, int n) {
         }
     }
 }
+static void conv_run(Fx *f, double *b, int n) { ST(SConv); conv_go(f, s, b, n, P[0], P[1], P[2]); }
 /* ---- each channel: 0 ms left 1 ms right 2 dB left 3 dB right 4 turned over left 5 right 6 exchanged */
 typedef struct { Line l[2]; } SAli;
 static void ali_set(Fx *f) { ST(SAli); if (!s->l[0].n) { line_init(f, &s->l[0], .12); line_init(f, &s->l[1], .12); } }
@@ -1212,14 +1265,16 @@ static void ali_run(Fx *f, double *b, int n) {
         b[i * 2] = l; b[i * 2 + 1] = r;
     }
 }
-/* ---- overtones, one by one: 0-3 second to fifth 4 from Hz 5 to Hz */
-typedef struct { Over o; double env[2], a[2], c[2], lx[2], dc[2]; } SHar;
-static void har_set(Fx *f) { ST(SHar); if (!s->o.k) over_init(&s->o, f->rate); }
+/* ---- overtones, one by one: 0-3 second to fifth 4 from Hz 5 to Hz 6 oversampling */
+typedef struct { Over o; double env[2], a[2], c[2], lx[2], dc[2]; Line dry[2]; } SHar;
+static void har_set(Fx *f) { ST(SHar); if (!s->o.k) { over_init(&s->o, f->rate, (int)P[6]); line_init(f, &s->dry[0], .004); line_init(f, &s->dry[1], .004); f->lat = over_lat(&s->o); } }
 static void har_run(Fx *f, double *b, int n) {
     ST(SHar);
     double k1 = opk(P[4], f->rate), k2 = opk(P[5], f->rate), at = tc(2, f->rate), re = tc(80, f->rate), R = 1 - 2 * PI * 12 / f->rate;
+    int lat = over_lat(&s->o);
     EACH for (int c = 0; c < 2; c++) {
-        double x = b[i * 2 + c], y = x - op(&s->a[c], k1, x), u[4];
+        double x = b[i * 2 + c], y = x - op(&s->a[c], k1, x), u[OVK];
+        line_put(&s->dry[c], x);
         y = op(&s->c[c], k2, y);
         double a = fabs(y);
         s->env[c] += (a > s->env[c] ? at : re) * (a - s->env[c]);
@@ -1231,7 +1286,7 @@ static void har_run(Fx *f, double *b, int n) {
         }
         double h = over_down(&s->o, c, u) * e, o = h - s->lx[c] + R * s->dc[c];
         s->lx[c] = h; s->dc[c] = o;
-        b[i * 2 + c] = x + o;
+        b[i * 2 + c] = (lat ? line_get(&s->dry[c], lat + 1) : x) + o;
     }
 }
 /* ---- pieces that come again: 0 ms 1 how often again 2 how likely 3 mix */
@@ -1287,13 +1342,177 @@ static void clo_run(Fx *f, double *b, int n) {
     }
 }
 
+/* ---- compressor for engineers: 0 threshold dB 1 ratio 2 knee dB 3 attack ms 4 release ms 5 make-up dB 6 mix 7 look ahead ms
+   8 detector (0 peaks, 1 RMS) 9 RMS ms 10 side chain from Hz (0: all) 11 left and right together 12 most it takes away dB (0: no limit)
+   After Giannoulis, Massberg and Reiss, "Digital dynamic range compressor design" (2012): the curve on the level in dB, then their
+   smooth decoupled peak detector on what it takes away. So attack and release are what they say: 63 % of the way in that many ms. */
+typedef struct { Line d[2]; Biquad hp; double z[2][2], ms[2], y1[2], yl[2]; } SPComp;
+static void pcomp_set(Fx *f) {
+    ST(SPComp);
+    if (!s->d[0].n) { line_init(f, &s->d[0], .025); line_init(f, &s->d[1], .025); }
+    s->hp = bq2(4, P[10] > 5 ? P[10] : 5, 0, .70710678, f->rate);
+    f->lat = (int)lround(clampd(P[7], 0, 20) * f->rate / 1000);
+}
+static void pcomp_run(Fx *f, double *b, int n) {
+    ST(SPComp);
+    double aa = P[3] > 0 ? exp(-1000.0 / (P[3] * f->rate)) : 0, ar = P[4] > 0 ? exp(-1000.0 / (P[4] * f->rate)) : 0;
+    double kr = P[9] > 0 ? 1 - exp(-1000.0 / (P[9] * f->rate)) : 1, mk = dbl(P[5]), mix = clampd(P[6], 0, 1), link = clampd(P[11], 0, 1);
+    double ratio = P[1] < 1 ? 1 : P[1], knee = P[2] < 0 ? 0 : P[2], most = P[12];
+    int look = f->lat, hp = P[10] > 5, rms = P[8] > .5;
+    EACH {
+        double x[2] = {b[i * 2], b[i * 2 + 1]}, lv[2], g[2], red = 0;
+        for (int c = 0; c < 2; c++) {
+            double v = hp ? bq(&s->hp, s->z[c], x[c]) : x[c];
+            if (rms) { s->ms[c] += kr * (v * v - s->ms[c]); lv[c] = s->ms[c]; }
+            else lv[c] = v * v;
+        }
+        double top = fmax(lv[0], lv[1]);
+        for (int c = 0; c < 2; c++) {
+            double p = link * top + (1 - link) * lv[c], xd = p > 1e-30 ? 10 * log10(p) : -300, xl = -curve(xd, P[0], ratio, knee);
+            s->y1[c] = fmax(xl, ar * s->y1[c] + (1 - ar) * xl);
+            s->yl[c] = aa * s->yl[c] + (1 - aa) * s->y1[c];
+            double t = most > 0 && s->yl[c] > most ? most : s->yl[c];
+            if (t > red) red = t;
+            g[c] = dbl(-t) * mk;
+        }
+        fx_gr(f, 0, -red);
+        f->lvl = top > 1e-30 ? 10 * log10(top) : -300;
+        if (look > 0) for (int c = 0; c < 2; c++) { line_put(&s->d[c], x[c]); x[c] = line_get(&s->d[c], look + 1); }
+        b[i * 2] = x[0] * (1 - mix + mix * g[0]); b[i * 2 + 1] = x[1] * (1 - mix + mix * g[1]);
+    }
+}
+/* ---- limiter for engineers: 0 drive dB 1 ceiling dB 2 release ms 3 look ahead ms 4 between the samples (0 no, 1 four, 2 eight,
+   3 sixteen times as many) 5 left and right together. Nothing goes over the ceiling: the gain each sample needs is held as long as it
+   looks ahead, and that is averaged over as long, so the gain is down in time for every peak and never jumps. Between the samples it
+   looks at a version with more of them (Over); those peaks are late by OVM / 2 frames, and so is the sound. */
+#define PLW 4097
+typedef struct { Line d[2]; Over o; int W, D, hh[2], ht[2]; LONG64 hq[2][PLW], at; double hv[2][PLW], box[2][PLW], sum[2], g[2]; } SPLim;
+static void plim_set(Fx *f) {
+    ST(SPLim);
+    if (s->W) return;
+    s->W = (int)clampd(lround(P[3] * f->rate / 1000), 1, PLW - 2);
+    int tp = (int)P[4];
+    if (tp > 0) { over_init(&s->o, f->rate, tp >= 3 ? 5 : tp == 2 ? 4 : 3); s->D = OVM / 2; }
+    else s->o.k = 0;
+    line_init(f, &s->d[0], (double)(s->W + s->D + 16) / f->rate); line_init(f, &s->d[1], (double)(s->W + s->D + 16) / f->rate);
+    s->g[0] = s->g[1] = 1;
+    for (int c = 0; c < 2; c++) for (int i = 0; i < PLW; i++) s->box[c][i] = 1;
+    s->sum[0] = s->sum[1] = s->W;
+    f->lat = s->D + s->W - 1;
+}
+static void plim_run(Fx *f, double *b, int n) {
+    ST(SPLim);
+    double dr = dbl(P[0]), ce = dbl(P[1]), kr = tc(P[2], f->rate), link = clampd(P[5], 0, 1);
+    int W = s->W, H = W + 1;
+    EACH {
+        double x[2] = {b[i * 2] * dr, b[i * 2 + 1] * dr}, need[2], top = 0;
+        for (int c = 0; c < 2; c++) {
+            line_put(&s->d[c], x[c]);
+            double pk = fabs(s->D ? line_get(&s->d[c], s->D + 1) : x[c]);
+            if (s->o.k > 1) { double u[OVK]; over_up(&s->o, c, x[c], u); for (int k = 0; k < s->o.k; k++) if (fabs(u[k]) > pk) pk = fabs(u[k]); }
+            need[c] = pk > ce ? ce / pk : 1;
+            if (pk > top) top = pk;
+        }
+        double both = fmin(need[0], need[1]), g[2];
+        for (int c = 0; c < 2; c++) {
+            double v = link * both + (1 - link) * need[c];
+            /* the least over the last H, kept in a queue that only ever holds what can still be the least */
+            LONG64 *q = s->hq[c];
+            while (s->ht[c] != s->hh[c]) { int lt = s->ht[c] ? s->ht[c] - 1 : PLW - 1; if (s->hv[c][lt] >= v) s->ht[c] = lt; else break; }
+            s->hv[c][s->ht[c]] = v; q[s->ht[c]] = s->at; s->ht[c] = s->ht[c] + 1 == PLW ? 0 : s->ht[c] + 1;
+            while (s->at - q[s->hh[c]] >= H) s->hh[c] = s->hh[c] + 1 == PLW ? 0 : s->hh[c] + 1;
+            double h = s->hv[c][s->hh[c]];
+            /* ...averaged over the last W */
+            int bi = (int)(s->at % W);
+            s->sum[c] += h - s->box[c][bi];
+            s->box[c][bi] = h;
+            if (bi == W - 1) { double t = 0; for (int k = 0; k < W; k++) t += s->box[c][k]; s->sum[c] = t; }
+            double a = s->sum[c] / W;
+            if (a > 1) a = 1;
+            s->g[c] = a < s->g[c] ? a : s->g[c] + (a - s->g[c]) * kr;
+            if (s->g[c] > 1 - 1e-9) s->g[c] = 1;
+            g[c] = s->g[c];
+        }
+        s->at++;
+        fx_gr(f, 0, todb(fmin(g[0], g[1])));
+        f->lvl = todb(top);
+        for (int c = 0; c < 2; c++) {
+            double y = line_get(&s->d[c], s->D + W) * g[c];
+            b[i * 2 + c] = clampd(y, -ce, ce);
+        }
+    }
+}
+/* ---- equalizer in linear phase: 0 length (0 short, 1 middle, 2 long) 1 gain dB, then for up to ten bands: kind (as the equalizer's),
+   Hz, dB, Q, sections (low and high cuts: 1 to 4, for 12 to 48 dB an octave, Butterworth when more than one). The same curve as the
+   equalizer's, but every frequency is equally late: a filter made from the curve, symmetric about its middle, run by the convolver.
+   It's made once; a change makes a new one, which takes over side by side. */
+#define LPB 10
+typedef struct { SConv c; int made; } SLpeq;
+static int lpeq_biquads(const double *p, int rate, Biquad *out) {   /* the equalizer's sections for these bands */
+    int n = 0;
+    for (int i = 0; i < LPB; i++) {
+        const double *q = p + 2 + i * 5;
+        int kind = (int)q[0];
+        if (q[0] < 0 || q[3] <= 0) continue;
+        int sec = (kind == 3 || kind == 4) ? (int)clampd(q[4], 1, 4) : 1;
+        for (int k = 1; k <= sec; k++) {
+            double Q = sec == 1 ? q[3] : 1 / (2 * cos((2 * k - 1) * PI / (4 * sec)));
+            out[n++] = bq2(kind, q[1], q[2], Q, rate);
+        }
+    }
+    return n;
+}
+static double bq_mag(const Biquad *b, double w) {
+    double c1 = cos(w), s1 = sin(w), c2 = cos(2 * w), s2 = sin(2 * w);
+    double nr = b->b0 + b->b1 * c1 + b->b2 * c2, ni = -(b->b1 * s1 + b->b2 * s2), dr = 1 + b->a1 * c1 + b->a2 * c2, di = -(b->a1 * s1 + b->a2 * s2);
+    return sqrt((nr * nr + ni * ni) / (dr * dr + di * di));
+}
+static void lpeq_set(Fx *f) {
+    ST(SLpeq);
+    if (s->made) return;
+    s->made = 1;
+    int R = f->rate, scale = R > 150000 ? 4 : R > 75000 ? 2 : 1;
+    int N = (P[0] >= 1.5 ? 65536 : P[0] >= .5 ? 16384 : 4096) * scale, G = 4 * N;
+    Biquad bs[LPB * 4];
+    int nb = lpeq_biquads(P, R, bs);
+    double g0 = dbl(P[1]);
+    Fft t;
+    t.n = G;
+    t.co = malloc(sizeof(double) * G / 2); t.si = malloc(sizeof(double) * G / 2); t.rev = malloc(sizeof(int) * G);
+    double *re = malloc(sizeof(double) * G), *im = malloc(sizeof(double) * G), *ir = malloc(sizeof(double) * 2 * N);
+    if (t.co && t.si && t.rev && re && im && ir) {
+        for (int i = 0; i < G / 2; i++) { t.co[i] = cos(2 * PI * i / G); t.si[i] = sin(2 * PI * i / G); }
+        for (int i = 0, j = 0; i < G; i++) { t.rev[i] = j; int bit = G >> 1; for (; bit && j & bit; bit >>= 1) j ^= bit; j ^= bit; }
+        for (int k = 0; k <= G / 2; k++) {
+            double w = 2 * PI * k / G, m = g0;
+            for (int q = 0; q < nb; q++) m *= bq_mag(&bs[q], w);
+            re[k] = m; im[k] = 0;
+            if (k && k < G / 2) { re[G - k] = m; im[G - k] = 0; }
+        }
+        fft_run(&t, re, im, 1);
+        /* the curve as a filter with no delay, then made late by half its length and windowed (Kaiser, 10) */
+        double beta = 10, i0 = kaiser_i0(beta), c = N / 2.0;
+        for (int j = 0; j < N; j++) {
+            int k = j - N / 2;
+            double r = (j - c) / c, w = j == 0 ? 0 : kaiser_i0(beta * sqrt(fmax(0, 1 - r * r))) / i0, v = re[(k + G) % G] / G * w;
+            ir[j * 2] = ir[j * 2 + 1] = v;
+        }
+        conv_make(f, &s->c, ir, N);
+        f->lat = s->c.n + N / 2;
+    } else f->broken = 1;
+    free(t.co); free(t.si); free(t.rev); free(re); free(im); free(ir);
+}
+static void lpeq_run(Fx *f, double *b, int n) { ST(SLpeq); conv_go(f, &s->c, b, n, 1, 0, 0); }
+
 /* ================================================================== the list */
-typedef struct { size_t size; void (*set)(Fx *); void (*run)(Fx *, double *, int); unsigned long long whole; /* settings that don't glide */ } FxType;
+/* `whole`: settings that don't glide; `rebuild`: settings whose change makes a new one, which takes over side by side */
+typedef struct { size_t size; void (*set)(Fx *); void (*run)(Fx *, double *, int); unsigned long long whole, rebuild; } FxType;
 #define B_(i) (1ull << (i))
+#define ALL_(a, b) (((1ull << ((b) + 1)) - 1) & ~((1ull << (a)) - 1))
 static const FxType FXT[FX_TYPES] = {
-    [FX_EQ] = {sizeof(SEq), eq_set, eqx_run, B_(0) | B_(2) | B_(6) | B_(10) | B_(14) | B_(18) | B_(22) | B_(26) | B_(30) | B_(34)},
+    [FX_EQ] = {sizeof(SEq), eq_set, eqx_run, B_(0) | B_(2) | B_(6) | B_(10) | B_(14) | B_(18) | B_(22) | B_(26) | B_(30) | B_(34) | B_(38) | B_(42) | B_(46) | B_(50)},
     [FX_DYN] = {sizeof(SDyn), dyn_set, dyn_run, B_(2)}, [FX_SUB] = {sizeof(SSub), sub_set, sub_run, 0}, [FX_PBASS] = {sizeof(SPb), pb_set, pb_run, 0},
-    [FX_EXC] = {sizeof(SExc), exc_set, exc_run, 0}, [FX_SHAPE] = {sizeof(SShape), shape_set, shape_run, B_(0)}, [FX_CRUSH] = {sizeof(SCrush), NULL, crush_run, 0},
+    [FX_EXC] = {sizeof(SExc), exc_set, exc_run, B_(4), B_(4)}, [FX_SHAPE] = {sizeof(SShape), shape_set, shape_run, B_(0) | B_(7), B_(7)}, [FX_CRUSH] = {sizeof(SCrush), NULL, crush_run, 0},
     [FX_COMP] = {sizeof(SComp), comp_set, comp_run, B_(8)}, [FX_MB] = {sizeof(SMb), mb_set, mb_run, 0}, [FX_GATE] = {sizeof(SGate), NULL, gate_run, 0},
     [FX_LIMIT] = {sizeof(SLim), lim_set, lim_run, 0}, [FX_TRANS] = {sizeof(STr), NULL, tr_run, 0}, [FX_AGC] = {sizeof(SAgc), NULL, agc_run, 0},
     [FX_WIDE] = {sizeof(SWide), NULL, wide_run, 0}, [FX_HAAS] = {sizeof(SHaas), haas_set, haas_run, B_(4)}, [FX_PSEUDO] = {sizeof(SPs), ps_set, ps_run, 0},
@@ -1305,12 +1524,16 @@ static const FxType FXT[FX_TYPES] = {
     [FX_RESON] = {sizeof(SRes), res_set, res_run, B_(1)}, [FX_NOISE] = {sizeof(SNoi), NULL, noi_run, B_(0)}, [FX_WOW] = {sizeof(SWow), wow_set, wow_run, 0},
     [FX_CLICK] = {sizeof(SClk), clk_set, clk_run, 0}, [FX_HUM] = {sizeof(SHum), hum_set, hum_run, B_(1)}, [FX_DENOISE] = {sizeof(SDen), den_set, den_run, 0},
     [FX_PITCH] = {sizeof(SPit), pit_set, pit_run, 0}, [FX_SPECTRAL] = {sizeof(SSpc), spc_set, spc_run, B_(0)}, [FX_CONV] = {sizeof(SConv), conv_set, conv_run, 0},
-    [FX_ALIGN] = {sizeof(SAli), ali_set, ali_run, B_(4) | B_(5) | B_(6)}, [FX_HARM] = {sizeof(SHar), har_set, har_run, 0}, [FX_STUTTER] = {sizeof(SStu), stu_set, stu_run, B_(0) | B_(1)},
+    [FX_ALIGN] = {sizeof(SAli), ali_set, ali_run, B_(4) | B_(5) | B_(6)}, [FX_HARM] = {sizeof(SHar), har_set, har_run, B_(6), B_(6)}, [FX_STUTTER] = {sizeof(SStu), stu_set, stu_run, B_(0) | B_(1)},
     [FX_CLOUD] = {sizeof(SClo), clo_set, clo_run, 0},
+    [FX_PCOMP] = {sizeof(SPComp), pcomp_set, pcomp_run, B_(7) | B_(8), B_(7) | B_(8)},
+    [FX_PLIMIT] = {sizeof(SPLim), plim_set, plim_run, B_(3) | B_(4), B_(3) | B_(4)},
+    [FX_LPEQ] = {sizeof(SLpeq), lpeq_set, lpeq_run, ALL_(0, 51), ALL_(0, 51)},
 };
 
 static void fx_free(Fx *f) {
     if (!f) return;
+    fx_free(f->was);
     for (int i = 0; i < f->nmem; i++) free(f->mem[i]);
     free(f->ir);
     free(f);
@@ -1335,6 +1558,8 @@ static Fx *fx_new(int id, int type, const double *p, int rate, const Fx *like) {
     }
     f->st = fx_mem(f, FXT[type].size);
     if (f->st && FXT[type].set) FXT[type].set(f);
+    double late = (double)(f->lat + 64) / rate + .03;     /* room for a look ahead that glides */
+    line_init(f, &f->dl[0], late); line_init(f, &f->dl[1], late);
     return f;
 }
 
@@ -1350,14 +1575,43 @@ typedef struct Rack {
 
 static void rack_tidy(Rack *r) { for (int i = 0; i < r->ndead; i++) fx_free(r->dead[i]); r->ndead = 0; }
 
-/* Both called with the lock held, by the thread that sets things. `made`: the new ones, or NULL where one with this id and type is there. */
+/* Called with the lock held, by the thread that sets things. */
 static Fx *rack_find(Rack *r, int id, int type) { for (int i = 0; i < r->n; i++) if (r->f[i]->id == id && r->f[i]->type == type && !r->f[i]->broken) return r->f[i]; return NULL; }
 
-static void rack_place(Rack *r, int n, const int *ids, const int *types, const double *ps, Fx **made) {
+/* What each of the wanted ones needs: 0 it's there in its order and goes on; 1 a new one (it's new, or in another place now); 2 a new
+   one that takes over from the one there side by side, as a setting changed that can't glide (where it works, oversampling...). */
+static void rack_need(Rack *r, int n, const int *ids, const int *types, const double *ps, int *need) {
+    for (int i = 0, last = -1; i < n; i++) {
+        Fx *f = rack_find(r, ids[i], types[i]);
+        int at = -1;
+        for (int k = 0; f && k < r->n; k++) if (r->f[k] == f) at = k;
+        need[i] = at < 0 || at < last;
+        if (need[i]) continue;
+        last = at;
+        unsigned long long rb = FXT[f->type].rebuild | B_(FX_WHERE);
+        for (int j = 0; j < FXP; j++) {
+            double v = ps[i * FXP + j];
+            if (!(v >= -1e6 && v <= 1e6)) v = 0;
+            if (rb >> j & 1 && v != f->to[j]) need[i] = 2;
+        }
+    }
+}
+
+/* `made`: the new ones, NULL where one is there and goes on; `need` as rack_need said. */
+static void rack_place(Rack *r, int n, const int *ids, const int *types, const double *ps, Fx **made, const int *need) {
     Fx *now[FXMAX];
     int k = 0;
     for (int i = 0; i < n && k < FXMAX / 2; i++) {
         Fx *f = rack_find(r, ids[i], types[i]);
+        if (f && made[i] && need[i] == 2) {      /* taken over: both hear the same and the new one is crossfaded in */
+            Fx *g = made[i];
+            made[i] = NULL;
+            if (f->was && f->was->was && r->ndead < FXMAX * 2) { r->dead[r->ndead++] = f->was->was; f->was->was = NULL; }
+            g->was = f; g->xf = 0; g->on = f->on; g->on_to = 1;
+            f->id = -1;
+            now[k++] = g;
+            continue;
+        }
         if (f && made[i]) { f->id = -1; f->on_to = 0; f = NULL; }   /* it's in another place now: a new one fades in there */
         if (f) {
             fx_take(f->to, ps + i * FXP);
@@ -1367,7 +1621,7 @@ static void rack_place(Rack *r, int n, const int *ids, const int *types, const d
     }
     for (int i = 0; i < r->n; i++) {   /* what isn't wanted any more fades out where it was */
         int stays = 0;
-        for (int j = 0; j < k; j++) if (now[j] == r->f[i]) stays = 1;
+        for (int j = 0; j < k; j++) if (now[j] == r->f[i] || now[j]->was == r->f[i]) stays = 1;
         if (stays) continue;
         r->f[i]->on_to = 0;
         if (k < FXMAX) {
@@ -1382,6 +1636,81 @@ static void rack_place(Rack *r, int n, const int *ids, const int *types, const d
 }
 
 static int rack_on(const Rack *r) { return r->n > 0 || fabs(r->gain - 1) > 1e-4; }
+
+static void fx_glide(Fx *f) {
+    const FxType *t = &FXT[f->type];
+    if (!f->moving) return;
+    int more = 0;
+    for (int i = 0; i < FXP; i++) {
+        double d = f->to[i] - f->p[i];
+        if (d == 0) continue;
+        if ((t->whole | B_(FX_WHERE)) >> i & 1 || fabs(d) < 1e-5 * (1 + fabs(f->to[i]))) f->p[i] = f->to[i];
+        else { f->p[i] += d * .14; more = 1; }
+    }
+    f->moving = more;
+    if (t->set) t->set(f);
+}
+
+/* One on a piece of sound `b`, which came in as `dry`: where it's told to work, and only what it changes if asked. What it doesn't
+   work on is made as late as what it does, so nothing is out of step. */
+static void fx_one(Fx *f, double *b, int m, const double *dry) {
+    double dd[FXN * 2], w[FXN * 2];
+    fx_glide(f);
+    if (f->taken != f->seen) { f->seen = f->taken; f->gr[0] = f->gr[1] = f->gr[2] = f->gr[3] = 0; f->pk_in = f->pk_out = 0; }
+    int lat = f->lat, where = (int)f->p[FX_WHERE];
+    const double *late = dry;
+    if (f->dl[0].n) {
+        for (int i = 0; i < m; i++) for (int c = 0; c < 2; c++) { line_put(&f->dl[c], dry[i * 2 + c]); dd[i * 2 + c] = lat > 0 ? line_get(&f->dl[c], lat + 1) : dry[i * 2 + c]; }
+        late = dd;
+    }
+    for (int i = 0; i < m * 2; i++) if (fabs(dry[i]) > f->pk_in) f->pk_in = fabs(dry[i]);
+    if (where <= 0 || where > 5) FXT[f->type].run(f, b, m);
+    else {
+        for (int i = 0; i < m; i++) {
+            double L = b[i * 2], R = b[i * 2 + 1], M = (L + R) * .5, S = (L - R) * .5;
+            w[i * 2] = where == 1 || where == 5 ? M : where == 2 ? S : where == 3 ? L : R;
+            w[i * 2 + 1] = where == 1 ? M : where == 2 || where == 5 ? S : where == 3 ? L : R;
+        }
+        FXT[f->type].run(f, w, m);
+        for (int i = 0; i < m; i++) {
+            double dL = late[i * 2], dR = late[i * 2 + 1], dM = (dL + dR) * .5, dS = (dL - dR) * .5, y = (w[i * 2] + w[i * 2 + 1]) * .5;
+            switch (where) {
+            case 1: b[i * 2] = y + dS; b[i * 2 + 1] = y - dS; break;
+            case 2: b[i * 2] = dM + y; b[i * 2 + 1] = dM - y; break;
+            case 3: b[i * 2] = y; b[i * 2 + 1] = dR; break;
+            case 4: b[i * 2] = dL; b[i * 2 + 1] = y; break;
+            default: b[i * 2] = w[i * 2] + w[i * 2 + 1]; b[i * 2 + 1] = w[i * 2] - w[i * 2 + 1];
+            }
+        }
+    }
+    double d = f->p[FX_DELTA];
+    if (d > 0) for (int i = 0; i < m * 2; i++) b[i] -= d * late[i];
+    for (int i = 0; i < m * 2; i++) if (fabs(b[i]) > f->pk_out) f->pk_out = fabs(b[i]);
+}
+
+/* ...with the one it takes over from beside it, if there is one (and that one's, as it may still have one) */
+static void fx_tree(Rack *r, Fx *f, double *b, int m, const double *dry) {
+    if (f->broken) { memcpy(b, dry, sizeof(double) * 2 * m); return; }
+    fx_one(f, b, m, dry);
+    double sum = 0;
+    for (int i = 0; i < m * 2; i++) sum += b[i];
+    if (!(fabs(sum) < 1e6)) {   /* not a number, or far too much: it's left out from now on */
+        f->broken = 1;
+        memcpy(b, dry, sizeof(double) * 2 * m);
+    }
+    if (f->was) {
+        double o[FXN * 2], step = 1.0 / (f->rate * .045);
+        memcpy(o, dry, sizeof(double) * 2 * m);
+        fx_tree(r, f->was, o, m, dry);
+        for (int i = 0; i < m; i++) {
+            f->xf = f->xf + step > 1 ? 1 : f->xf + step;
+            double g = f->xf * f->xf * (3 - 2 * f->xf);
+            b[i * 2] = o[i * 2] + (b[i * 2] - o[i * 2]) * g;
+            b[i * 2 + 1] = o[i * 2 + 1] + (b[i * 2 + 1] - o[i * 2 + 1]) * g;
+        }
+        if (f->xf >= 1 && r->ndead < FXMAX * 2) { r->dead[r->ndead++] = f->was; f->was = NULL; }
+    }
+}
 
 static void rack_run(Rack *r, double *buf, int n, int rate, int playing) {
     double dry[FXN * 2], step = 1.0 / (rate * .045);
@@ -1398,27 +1727,9 @@ static void rack_run(Rack *r, double *buf, int n, int rate, int playing) {
                 continue;
             }
             if (f->broken) { f->on = f->on_to; continue; }
-            const FxType *t = &FXT[f->type];
-            if (f->moving) {
-                int more = 0;
-                for (int i = 0; i < FXP; i++) {
-                    double d = f->to[i] - f->p[i];
-                    if (d == 0) continue;
-                    if (t->whole >> i & 1 || fabs(d) < 1e-5 * (1 + fabs(f->to[i]))) f->p[i] = f->to[i];
-                    else { f->p[i] += d * .14; more = 1; }
-                }
-                f->moving = more;
-                if (t->set) t->set(f);
-            }
             memcpy(dry, b, sizeof(double) * 2 * m);
-            t->run(f, b, m);
-            double sum = 0;
-            for (int i = 0; i < m * 2; i++) sum += b[i];
-            if (!(fabs(sum) < 1e6)) {   /* not a number, or far too much: it's left out from now on */
-                f->broken = 1;
-                memcpy(b, dry, sizeof(double) * 2 * m);
-                continue;
-            }
+            fx_tree(r, f, b, m, dry);
+            if (f->broken) continue;
             if (f->on != 1 || f->on_to != 1)
                 for (int i = 0; i < m; i++) {
                     f->on += f->on_to > f->on ? step : -step;
@@ -1450,3 +1761,4 @@ static void rack_run(Rack *r, double *buf, int n, int rate, int playing) {
 #undef ST
 #undef EACH
 #undef B_
+#undef ALL_

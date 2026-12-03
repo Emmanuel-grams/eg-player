@@ -23,8 +23,9 @@ COLUMNS = {
     "time": ("Time", 64, True, lambda r: clock(r.duration), "s.duration"),
     "format": ("Format", 104, False, lambda r: r.format, "s.codec, s.bits, s.rate, s.bitrate"),
     "lufs": ("LUFS", 62, True, lambda r: f"{r.lufs:.1f}" if r.lufs is not None else "", "s.lufs"),
-    "bpm": ("BPM", 54, True, lambda r: f"{r.bpm:.0f}" if r.bpm else "", "s.bpm"),
-    "key": ("Key", 58, False, lambda r: r.mkey or "", "s.mkey"),
+    "bpm": ("BPM", 54, True, lambda r: f"{r.bpm or r.abpm:.0f}" if r.bpm or r.abpm else "", "coalesce(nullif(s.bpm, 0), s.abpm)"),
+    "key": ("Key", 58, False, lambda r: r.mkey or r.akey or "", "coalesce(nullif(s.mkey, ''), s.akey)"),
+    "energy": ("Energy", 62, True, lambda r: f"{r.energy * 100:.0f}" if r.energy is not None else "", "s.energy"),
     "rating": ("Rating", 84, False, lambda r: "", "s.rating"),
     "year": ("Year", 56, True, lambda r: str(r.year) if r.year else "", "s.year"),
     "genre": ("Genre", 120, False, lambda r: r.genre, "s.genre"),
@@ -33,34 +34,119 @@ COLUMNS = {
     "bitrate": ("kbit/s", 66, True, lambda r: f"{r.bitrate / 1000:.0f}" if r.bitrate else "", "s.bitrate"),
     "fav": ("♥", 34, False, lambda r: "", "s.fav"),
 }
-MONO = {"track", "time", "format", "lufs", "bpm", "key", "year", "plays", "bitrate"}
+MONO = {"track", "time", "format", "lufs", "bpm", "key", "energy", "year", "plays", "bitrate"}
+PILL_W = 40
+
+
+def pill_rect(cell: QRectF) -> QRectF:
+    """Where the +1 of a song that's here more than once is, in its title's cell"""
+    return QRectF(cell.right() - 8 - PILL_W, cell.center().y() - 9, PILL_W, 18)
+
+
+def draw_pill(p: QPainter, r: QRectF, n: int, opened: bool):
+    """+1: how many more copies there are; a click shows them under it"""
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(QPen(QColor(theme.ACCENT if opened else theme.BORDER), 1))
+    p.setBrush(QColor(SELECT if opened else theme.PANEL_2))
+    p.drawRoundedRect(r.adjusted(.5, .5, -.5, -.5), 9, 9)
+    p.setPen(QColor(SELECT_TEXT if opened else theme.TEXT_DIM))
+    p.setFont(font(11, QFont.DemiBold))
+    p.drawText(r.adjusted(7, 0, -15, 0), int(Qt.AlignLeft | Qt.AlignVCenter), f"+{n}")
+    if theme.icon_families():
+        p.setFont(theme.icon_font(8))
+        p.drawText(QRectF(r.right() - 16, r.top(), 12, r.height()), Qt.AlignCenter, theme.ICONS["up" if opened else "down"])
+    p.restore()
+
+
+def draw_held(p: QPainter, right: float, top: float, h: float, colour: QColor) -> float:
+    """The mark of a song that never plays by itself, ending at right; says where what's left of it ends"""
+    p.save()
+    p.setPen(colour)
+    if theme.icon_families():
+        p.setFont(theme.icon_font(11))
+        p.drawText(QRectF(right - 16, top, 16, h), Qt.AlignCenter, theme.ICONS["blocked"])
+    else:
+        p.setFont(font(11))
+        p.drawText(QRectF(right - 16, top, 16, h), Qt.AlignCenter, "⊘")
+    p.restore()
+    return right - 20
+
+
+def copies_word(n: int) -> str:
+    return "1 more copy" if n == 1 else f"{n} more copies"
 
 
 class SongModel(QAbstractTableModel):
     def __init__(self, page, columns: list[str], parent=None):
         super().__init__(parent)
         self.page, self.cols = page, list(columns)
-        self.ids: list[int] = []
+        self.ids: list[int] = []          # the lines shown: a song, and the copies of it that are opened under it
         self._rows: dict[int, Row] = {}
         self.sorted = ("", False)
         self.query = ("", [])
         self.order = ""
         self.fixed = False        # a playlist: in its own order
+        # 1:1 copies of a song (db.Library.twins): one line, the others under it once its +1 is clicked. fold: whether they're put
+        # together here (not among the duplicates, nor in a playlist made by hand); set before load
+        self.fold = True
+        self.base: list[int] = []         # every song, in order, copies too
+        self.heads: list[int] = []
+        self.alts: dict[int, list[int]] = {}
+        self.opened: set[int] = set()
+        self.under: dict[int, int] = {}   # a copy shown: the song it's a copy of
 
     def load(self, where: str, args, order: str):
         self.beginResetModel()
         self.query, self.order, self.fixed = (where, list(args)), order, False
         self.sorted = ("", False)
-        self.ids = self.page.lib.ids(where, args, order)
+        self._set(self.page.lib.ids(where, args, order))
         self._rows.clear()
         self.endResetModel()
 
     def load_ids(self, ids: list[int]):
         self.beginResetModel()
         self.query, self.order, self.fixed, self.sorted = ("", []), "", True, ("", False)
-        self.ids = list(ids)
+        self._set(list(ids))
         self._rows.clear()
         self.endResetModel()
+
+    def _set(self, base: list[int]):
+        self.base = base
+        if self.fold:
+            self.heads, self.alts = self.page.lib.one_each(base)
+        else:
+            self.heads, self.alts = list(base), {}
+        self.opened &= set(self.alts)
+        self._lay()
+
+    def _lay(self):
+        ids, under = [], {}
+        for h in self.heads:
+            ids.append(h)
+            if h in self.opened:
+                for a in self.alts.get(h, ()):
+                    ids.append(a)
+                    under[a] = h
+        self.ids, self.under = ids, under
+
+    def toggle(self, head: int) -> bool:
+        """Shows the copies of a song under it, or hides them; says whether they're shown now"""
+        alts = self.alts.get(head)
+        if not alts or head not in self.ids:
+            return False
+        k, n = self.ids.index(head), len(alts)
+        if head in self.opened:
+            self.beginRemoveRows(QModelIndex(), k + 1, k + n)
+            self.opened.discard(head)
+            self._lay()
+            self.endRemoveRows()
+            return False
+        self.beginInsertRows(QModelIndex(), k + 1, k + n)
+        self.opened.add(head)
+        self._lay()
+        self.endInsertRows()
+        return True
 
     def set_columns(self, cols):
         self.beginResetModel()
@@ -107,7 +193,18 @@ class SongModel(QAbstractTableModel):
         if role == Qt.DisplayRole:
             return COLUMNS[key][3](r)
         if role == Qt.AccessibleTextRole:
+            if key == "title":
+                n = len(self.alts.get(r.id, ()))
+                more = [f"{copies_word(n)}, {'shown' if r.id in self.opened else 'hidden'}" if n else "",
+                        "a copy" if r.id in self.under else "", "never plays by itself" if self.page.lib.is_held(r) else ""]
+                return ", ".join([r.title] + [x for x in more if x])
             return f"{r.rating or 0} of 5 stars" if key == "rating" else ("favourite" if r.fav else "") if key == "fav" else COLUMNS[key][3](r)
+        if role == Qt.ToolTipRole and key == "title":
+            n = len(self.alts.get(r.id, ()))
+            more = [f"Also here as {copies_word(n)}: click +{n} to {'hide' if r.id in self.opened else 'show'} {'it' if n == 1 else 'them'}" if n else "",
+                    "Another copy of the song above" if r.id in self.under else "",
+                    "Never plays by itself: only when you choose it" if self.page.lib.is_held(r) else ""]
+            return "\n".join([r.title] + [x for x in more if x]) if r.title else None
         if role == Qt.ToolTipRole and key in ("title", "artist", "album", "genre", "composer"):
             return COLUMNS[key][3](r) or None
         if role == Qt.UserRole:
@@ -128,9 +225,9 @@ class SongModel(QAbstractTableModel):
             o = ", ".join(x.strip() + " DESC" if i == 0 else x.strip() for i, x in enumerate(o.split(",")))
         if self.fixed:
             place = {x: i for i, x in enumerate(self.page.lib.ids(order=o))}
-            self.ids.sort(key=lambda x: place.get(x, 1 << 30))
+            self._set(sorted(self.base, key=lambda x: place.get(x, 1 << 30)))
         else:
-            self.ids = self.page.lib.ids(*self.query, o)
+            self._set(self.page.lib.ids(*self.query, o))
         self.endResetModel()
 
     def changed_rows(self):
@@ -170,7 +267,8 @@ class SongDelegate(QStyledItemDelegate):
             p.fillRect(o.rect, QColor(theme.PANEL_2))
         elif ix.row() % 2:
             p.fillRect(o.rect, QColor(theme.PANEL))
-        c = QColor(SELECT_TEXT if on else theme.TEXT)
+        copy = r.id in m.under
+        c = QColor(SELECT_TEXT if on else theme.TEXT_DIM if copy else theme.TEXT)
         rect = o.rect.adjusted(10, 0, -10, 0)
         if key == "rating":
             p.setRenderHint(QPainter.Antialiasing)
@@ -191,12 +289,27 @@ class SongDelegate(QStyledItemDelegate):
             p.setPen(c)
             p.drawText(rect, int(Qt.AlignRight | Qt.AlignVCenter), theme.ICONS["pause" if self.page.player.paused or not self.page.player.playing else "play"])
             return
-        f = font(12, mono=True) if key in MONO else font(13, QFont.DemiBold if key == "title" else QFont.Normal)
+        f = font(12, mono=True) if key in MONO else font(13, QFont.DemiBold if key == "title" and not copy else QFont.Normal)
         p.setFont(f)
         if key in MONO or key in ("album", "genre", "composer"):
             c = QColor(SELECT_TEXT if on else theme.TEXT_DIM)
         if r.error and key == "title":
             c = QColor(theme.TEXT_DIM)
+        if key == "title":
+            rect = QRectF(rect)
+            n = len(m.alts.get(r.id, ()))
+            if n:
+                pr = pill_rect(QRectF(o.rect))
+                draw_pill(p, pr, n, r.id in m.opened)
+                rect.setRight(pr.left() - 6)
+            if self.page.lib.is_held(r):
+                rect.setRight(draw_held(p, rect.right(), rect.top(), rect.height(), QColor(SELECT_TEXT if on else theme.TEXT_DIM)))
+            if copy:      # under the song it's a copy of
+                p.setPen(QPen(QColor(theme.BORDER), 1))
+                x, y = rect.left() + 4, rect.center().y()
+                p.drawLine(QPointF(x, rect.top()), QPointF(x, y))
+                p.drawLine(QPointF(x, y), QPointF(x + 8, y))
+                rect.setLeft(rect.left() + 18)
         p.setPen(c)
         p.drawText(rect, int((Qt.AlignRight if COLUMNS[key][2] else Qt.AlignLeft) | Qt.AlignVCenter), elide(text, f, rect.width()))
 
@@ -337,7 +450,7 @@ class SongTable(QTableView):
     def _play(self, at: int):
         rows = self.m.all_rows()
         if rows:
-            self.page.play(rows, min(at, len(rows) - 1))
+            self.page.play(rows, min(at, len(rows) - 1), chosen=True)
 
     def _menu(self, at: QPoint):
         rows = self.picked()
@@ -346,7 +459,69 @@ class SongTable(QTableView):
 
     extra = None
 
+    def _pill_at(self, pos) -> int:
+        """The song whose +1 is under the mouse, or 0"""
+        ix = self.indexAt(pos)
+        if not ix.isValid() or self.m.cols[ix.column()] != "title":
+            return 0
+        r = self.m.row(ix.row())
+        if r is None or not self.m.alts.get(r.id):
+            return 0
+        return r.id if pill_rect(QRectF(self.visualRect(ix))).adjusted(-3, -4, 3, 4).contains(QPointF(pos)) else 0
+
+    def show_id(self, song: int) -> bool:
+        """Chooses a song and scrolls to it, opening the copies it's among; says whether it's here"""
+        m = self.m
+        if song not in m.ids:
+            head = next((h for h, v in m.alts.items() if song in v), 0)
+            if not head:
+                return False
+            m.toggle(head)
+        k = m.ids.index(song)
+        ix = m.index(k, max(0, m.cols.index("title") if "title" in m.cols else 0))
+        self.setCurrentIndex(ix)
+        self.selectRow(k)
+        self.scrollTo(ix, QAbstractItemView.PositionAtCenter)
+        return True
+
+    def toggle_copies(self, head: int):
+        shown = self.m.toggle(head)
+        k = self.m.ids.index(head) if head in self.m.ids else -1
+        if k >= 0:
+            self.setCurrentIndex(self.m.index(k, max(0, self.currentIndex().column())))
+            if shown:
+                self.scrollTo(self.m.index(k + len(self.m.alts.get(head, ())), 0))
+        self.viewport().update()
+
+    _skip_release = False
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and self._pill_at(e.position().toPoint()):
+            e.accept()      # the +1 opens and closes; the selection stays
+            return
+        super().mousePressEvent(e)
+
+    def mouseDoubleClickEvent(self, e):
+        if e.button() == Qt.LeftButton and self._pill_at(e.position().toPoint()):
+            self._skip_release = True    # a second click on +1, not a song to play
+            e.accept()
+            return
+        super().mouseDoubleClickEvent(e)
+
+    def mouseMoveEvent(self, e):
+        self.viewport().setCursor(Qt.PointingHandCursor if self._pill_at(e.position().toPoint()) else Qt.ArrowCursor)
+        super().mouseMoveEvent(e)
+
     def keyPressEvent(self, e):
+        cur = self.currentIndex()
+        r = self.m.row(cur.row()) if cur.isValid() else None
+        if r is not None and e.key() in (Qt.Key_Right, Qt.Key_Left) and not e.modifiers():
+            if self.m.alts.get(r.id) and (r.id in self.m.opened) == (e.key() == Qt.Key_Left):
+                self.toggle_copies(r.id)      # → shows the copies of a song, ← hides them
+                return
+            if e.key() == Qt.Key_Left and r.id in self.m.under:
+                self.toggle_copies(self.m.under[r.id])
+                return
         if e.key() in (Qt.Key_Return, Qt.Key_Enter) and self.currentIndex().isValid():
             self._play(self.currentIndex().row())
         elif Qt.Key_0 <= e.key() <= Qt.Key_5 and e.modifiers() == Qt.ControlModifier | Qt.AltModifier and False:
@@ -356,6 +531,15 @@ class SongTable(QTableView):
 
     def mouseReleaseEvent(self, e):
         ix = self.indexAt(e.position().toPoint())
+        head = self._pill_at(e.position().toPoint()) if e.button() == Qt.LeftButton else 0
+        if head:
+            if self._skip_release:
+                self._skip_release = False
+            else:
+                self.toggle_copies(head)
+            e.accept()
+            return
+        self._skip_release = False
         if ix.isValid() and e.button() == Qt.LeftButton and not e.modifiers():
             key = self.m.cols[ix.column()]
             r = self.m.row(ix.row())
@@ -385,12 +569,52 @@ class TrackList(QWidget):
         page.player.stateChanged.connect(self.update)
         page.player.ratingChanged.connect(self.update)
         self.rh = 28
+        self.heads: list[Row] = []        # one line per song
+        self.alts: dict[int, list[Row]] = {}   # its copies, by the song shown
+        self.opened: set[int] = set()     # the songs whose copies are shown under them
+        self.under: dict[int, int] = {}   # a copy shown → the song it's under
+        self._pills: dict = {}
+
+    grew = None          # () -> None: the list has grown or shrunk (copies opened or closed)
 
     def set(self, rows: list[Row]):
-        self.rows, self.cur, self.hover, self.sel = rows, -1, -1, set()
+        """A song that's here more than once 1:1 is one line, its copies under it once its +1 is clicked"""
+        self.cur, self.hover, self.sel = -1, -1, set()
+        by = {r.id: r for r in rows}
+        ids, alts = self.page.lib.one_each([r.id for r in rows])
+        if len(ids) + sum(map(len, alts.values())) != len(rows) or any(i not in by for i in ids):
+            ids, alts = [r.id for r in rows], {}      # rows without ids, or the same song twice: as they are
+        self.heads = [by[i] for i in ids] if alts else list(rows)
+        self.alts = {h: [by[a] for a in v] for h, v in alts.items()}
+        self.opened: set[int] = set()
+        self._lay()
         self._discs = len({r.disc or 1 for r in rows}) > 1
         self._fit()
         self.update()
+
+    def _lay(self):
+        rows, under = [], {}
+        for h in self.heads:
+            rows.append(h)
+            if h.id in self.opened:
+                for a in self.alts.get(h.id, ()):
+                    rows.append(a)
+                    under[a.id] = h.id
+        self.rows, self.under = rows, under
+
+    def toggle(self, head: int):
+        """Shows a song's copies under it, or hides them"""
+        if not self.alts.get(head):
+            return
+        (self.opened.discard if head in self.opened else self.opened.add)(head)
+        self._lay()
+        k = next((i for i, r in enumerate(self.rows) if r.id == head), -1)
+        self.cur, self.sel = k, ({k} if k >= 0 else set())
+        self._fit()
+        self.updateGeometry()
+        self.update()
+        if self.grew is not None:
+            self.grew()
 
     _discs = False
 
@@ -442,7 +666,29 @@ class TrackList(QWidget):
         self.hover = -1
         self.update()
 
+    def mark(self, song: int) -> int:
+        """Chooses a song in the list, opening the copies it's among; says which line it is, -1 if it isn't here"""
+        find = lambda: next((i for i, r in enumerate(self.rows) if r.id == song), -1)
+        k = find()
+        if k < 0:
+            head = next((h for h, v in self.alts.items() if any(a.id == song for a in v)), 0)
+            if head:
+                self.toggle(head)
+                k = find()
+        if k >= 0:
+            self.cur, self.sel = k, {k}
+            self.update()
+        return k
+
+    def _pill(self, p) -> int:
+        """The song whose +1 is at p, or 0"""
+        return next((h for h, r in self._pills.items() if r.adjusted(-3, -4, 3, 4).contains(p)), 0)
+
     def mousePressEvent(self, e):
+        head = self._pill(e.position()) if e.button() == Qt.LeftButton else 0
+        if head:
+            self.toggle(head)
+            return
         i = self._hit(e.position())
         if i < 0:
             self.sel = set()
@@ -461,9 +707,11 @@ class TrackList(QWidget):
             context_menu(self.page, [self.rows[k] for k in sorted(self.sel)], self, e.globalPosition().toPoint())
 
     def mouseDoubleClickEvent(self, e):
+        if self._pill(e.position()):
+            return
         i = self._hit(e.position())
         if i >= 0 and e.button() == Qt.LeftButton:
-            self.page.play(self.rows, i)
+            self.page.play(self.rows, i, chosen=True)
 
     def keyPressEvent(self, e):
         n = len(self.rows)
@@ -480,8 +728,13 @@ class TrackList(QWidget):
                 self.update()
                 return
         elif e.key() in (Qt.Key_Return, Qt.Key_Enter) and self.cur >= 0:
-            self.page.play(self.rows, self.cur)
+            self.page.play(self.rows, self.cur, chosen=True)
             return
+        elif e.key() == Qt.Key_Space and self.cur >= 0:      # opens or closes the copies of a song
+            r = self.rows[self.cur]
+            if self.alts.get(r.id) or r.id in self.under:
+                self.toggle(self.under.get(r.id, r.id))
+                return
         super().keyPressEvent(e)
 
     def paintEvent(self, e):
@@ -490,6 +743,8 @@ class TrackList(QWidget):
         now = self.page.player.now()
         f, fm = font(13), font(12, mono=True)
         dim = QColor("#b9bdd0" if self.clear else theme.TEXT_DIM)
+        self._pills = {}
+        held = self.page.lib.held()
         for i, r in enumerate(self.rows):
             q = self._rect(i)
             if not q.intersects(QRectF(e.rect())):
@@ -526,9 +781,24 @@ class TrackList(QWidget):
                 p.setPen(QColor(theme.ACCENT))
                 p.drawText(QRectF(x1 - 16, q.top(), 16, q.height()), Qt.AlignCenter, theme.ICONS["heart_on"])
                 x1 -= 20
+            n = len(self.alts.get(r.id, ()))
+            if n:
+                pr = QRectF(x1 - PILL_W, q.center().y() - 9, PILL_W, 18)
+                draw_pill(p, pr, n, r.id in self.opened)
+                self._pills[r.id] = pr
+                x1 -= PILL_W + 6
+            if held and (os.path.normcase(r.path), r.sub or 0) in held:
+                x1 = draw_held(p, x1, q.top(), q.height(), d)
+            left = q.left() + 44
+            if r.id in self.under:     # a copy, under the song
+                p.setPen(QPen(QColor(theme.BORDER), 1))
+                p.drawLine(QPointF(left + 4, q.top()), QPointF(left + 4, q.center().y()))
+                p.drawLine(QPointF(left + 4, q.center().y()), QPointF(left + 12, q.center().y()))
+                left += 18
+                c = d
             p.setFont(f)
             p.setPen(c)
-            p.drawText(QRectF(q.left() + 44, q.top(), x1 - q.left() - 44, q.height()), int(Qt.AlignVCenter), elide(r.title, f, x1 - q.left() - 44))
+            p.drawText(QRectF(left, q.top(), x1 - left, q.height()), int(Qt.AlignVCenter), elide(r.title, f, x1 - left))
 
 
 class AlbumGrid(QAbstractScrollArea):

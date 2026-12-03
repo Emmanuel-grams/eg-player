@@ -16,7 +16,7 @@ from PySide6.QtCore import QCoreApplication, QSettings, Qt, QTimer  # noqa: E402
 from PySide6.QtGui import QSurfaceFormat  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
-from . import access, appicon, sources, theme  # noqa: E402
+from . import access, appicon, motion, sources, theme, tray  # noqa: E402
 
 
 _told: set[tuple] = set()
@@ -77,6 +77,7 @@ def main() -> int:
     app.setApplicationVersion(paths.APP_VERSION)
     appicon.IconSwitcher(app)
     theme.apply_theme(app)
+    motion.install(app, theme.frame)     # menus fade in, the wheel glides, frames match
     locale.setlocale(locale.LC_NUMERIC, "C")  # libmpv requirement
 
     if not (paths.bin_dir() / "libmpv-2.dll").exists():
@@ -84,13 +85,25 @@ def main() -> int:
                              f"libmpv-2.dll was not found in:\n{paths.bin_dir()}\n\nRun setup.ps1 first.")
         return 1
 
+    args = sys.argv[1:]
+    files = [sources.clean_link(a) if sources.is_link(a) else os.path.abspath(a) for a in args if not a.startswith("-")]
+    startup = tray.STARTUP in args   # started by Windows, as you sign in
+    # a Lyrelight waiting in the notification area brings its window back instead (with nothing asked of it but files)
+    if all(a == tray.STARTUP or not a.startswith("--") for a in args) and tray.hand_over(files, startup):
+        return 0
+
     from .mainwindow import MainWindow
 
-    files = [sources.clean_link(a) if sources.is_link(a) else os.path.abspath(a) for a in sys.argv[1:] if not a.startswith("-")]
     w = MainWindow(files)
-    if not files and not any(a.startswith("--") for a in sys.argv[1:]):     # on its own: with its title
+    if not files and not any(a.startswith("--") for a in args):     # on its own: with its title
         w.saver.intro()
-    w.show()
+    how = tray.start_how(w.qs) if startup and not files else "window"
+    if how == "tray" and w.tray.available():
+        w.tray.hide_window(tell=False)
+    elif how in ("tray", "min"):
+        w.showMinimized()
+    else:
+        w.show()
     if "--make-default" in sys.argv[1:]:  # the installer's "Make Lyrelight the default" checkbox
         QTimer.singleShot(800, lambda: w.show_default_dialog(auto=True))
     return app.exec()

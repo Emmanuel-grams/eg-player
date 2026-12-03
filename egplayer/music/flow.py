@@ -18,7 +18,9 @@ from .covers import drawn
 from .side import kids_of, tree_of
 from .tags import fold
 from .ui import clock, context_menu, count, elide, font
+from .views import PILL_W, draw_pill
 
+MICRO = 3           # a folder with fewer songs than this (with its own folders) has them shown in the folder around it
 AHEAD = 90          # songs that are fetched around the one that's looked at
 SMOOTH = .17        # seconds it takes to get there, about
 FULL, SMALL = 25, 14.5   # titles are written in the first size; smaller ones are drawn smaller, so they grow without trembling
@@ -107,7 +109,12 @@ class SongFlow(QWidget):
         self.art.ready.connect(self._look)
         page.covers.ready.connect(lambda _n: self._look())
         self.items: list[tuple] = []        # ("d", path, name, songs) or ("s", id)
-        self.ids: list[int] = []
+        self.ids: list[int] = []            # the songs shown: each once, and the copies opened under it
+        self.heads: list[int] = []          # each song once (a song here twice 1:1 is one, the better copy)
+        self.alts: dict[int, list[int]] = {}   # a song's other copies
+        self.opened: set[int] = set()       # the songs whose copies are shown after them
+        self.under: dict[int, int] = {}     # a copy shown → the song it's under
+        self._pill: tuple[QRectF, int] | None = None   # where the +1 of the song in the middle is, and whose
         self.first = 0                      # how many of them are folders
         self.rows: dict[int, object] = {}
         self.crumbs: list[tuple[str, object, str]] = []   # kind, value, name
@@ -167,13 +174,31 @@ class SongFlow(QWidget):
         was = self._focused_id()
         folders: list[tuple] = []
         if kind == "folder" and not text:
+            heads = lib._heads()
             node = tree_of(lib.folders())
             want = os.path.normcase(str(value)).rstrip("\\") + "\\"
             while node is not None and os.path.normcase(node.path).rstrip("\\") + "\\" != want:
                 node = next((k for k in node.kids.values() if want.startswith(os.path.normcase(k.path).rstrip("\\") + "\\")), None)
+            small: list[str] = []
             if node is not None:
-                folders = [("d", k.path, label, k.total) for label, k in kids_of(node, False)]
-            self.ids = lib.ids("s.folder = ? COLLATE NOCASE", (str(value),), "s.disc, s.track, s.title_key")
+                for label, k in kids_of(node, False):
+                    if k.total >= MICRO:
+                        folders.append(("d", k.path, label, k.total))
+                    else:       # a folder of a song or two isn't a stop of its own: its songs join this list
+                        todo = [k]
+                        while todo:
+                            n = todo.pop()
+                            if n.n:
+                                small += lib.folder_group(n.path, heads)
+                            todo += n.kids.values()
+            # with the alike folders it stands for, and those whose songs joined it; with all that's in it if it shows no folders
+            w, a = lib.folder_where(str(value), node is None or not node.kids, heads)
+            top = os.path.normcase(lib.head_of(str(value), heads)).rstrip("\\")
+            place = any(flat for _p, flat in heads.tops.get(top, ())) if heads else False   # songs from many folders: by artist
+            self.ids = lib.ids(w, a, "s.artist_key, s.title_key" if place else "s.own_album, s.disc, s.track, s.title_key")
+            for i in range(0, len(small), 900):
+                part = small[i:i + 900]
+                self.ids += lib.ids(f"s.folder COLLATE NOCASE IN ({','.join('?' * len(part))})", part, "s.artist_key, s.title_key")
         elif kind == "playlist" and not text:
             rule = next((r for i, _, r in lib.playlists() if i == value), "")
             where, args, _ = browse.where()
@@ -182,6 +207,12 @@ class SongFlow(QWidget):
             where, args, _ = browse.where()
             order = "s.folder COLLATE NOCASE, s.disc, s.track, s.title_key" if kind == "folder" else "a.title_key, s.album_id, s.disc, s.track, s.title_key"
             self.ids = lib.ids(where, args, order)
+        # a song here twice 1:1 is one item, its copies after it once its +1 is clicked; not among the duplicates, nor in a playlist
+        # made by hand, where each copy was put on purpose
+        hand = kind == "playlist" and not next((r for i, _, r in lib.playlists() if i == value), "")
+        self.heads, self.alts = (list(self.ids), {}) if kind == "duplicates" or hand else lib.one_each(self.ids)
+        self.opened = set()
+        self._lay_ids()
         self.items = folders + [("s", i) for i in self.ids]
         self.first = len(folders)
         self.rows.clear()
@@ -192,10 +223,10 @@ class SongFlow(QWidget):
         self._path(kind, value, root)
         now = self.player.now()
         at = None
-        if way == 0 and was is not None and was in self.ids:
-            at = self.first + self.ids.index(was)
-        elif now is not None and now.id in self.ids and way >= 0 and key not in self.kept:
-            at = self.first + self.ids.index(now.id)
+        if way == 0 and was is not None and self.place_of(was) >= 0:
+            at = self.place_of(was)
+        elif now is not None and self.place_of(now.id) >= 0 and way >= 0 and key not in self.kept:
+            at = self.place_of(now.id)
         at = self.kept.get(key, 0.0) if at is None else at
         self.spot = self.to = float(max(0, min(len(self.items) - 1, round(at))))
         self.speed = 0.0
@@ -231,6 +262,39 @@ class SongFlow(QWidget):
             self.wentUp.emit(k, v)
         else:
             self.left.emit()
+
+    def _lay_ids(self):
+        ids, under = [], {}
+        for h in self.heads:
+            ids.append(h)
+            if h in self.opened:
+                for a in self.alts.get(h, ()):
+                    ids.append(a)
+                    under[a] = h
+        self.ids, self.under = ids, under
+
+    def place_of(self, song: int) -> int:
+        """Where a song is among the items; a copy that isn't shown is where its song is. -1: not here."""
+        try:
+            return self.first + self.ids.index(song)
+        except ValueError:
+            head = next((h for h, v in self.alts.items() if song in v), 0)
+            return self.first + self.ids.index(head) if head and head in self.ids else -1
+
+    def toggle(self, head: int) -> bool:
+        """Shows a song's other copies after it, or hides them; it stays where it is. Says whether they're shown."""
+        if not self.alts.get(head) or head not in self.ids:
+            return False
+        was = self._focused_id()
+        (self.opened.discard if head in self.opened else self.opened.add)(head)
+        self._lay_ids()
+        self.items = self.items[:self.first] + [("s", i) for i in self.ids]
+        at = self.place_of(was if was is not None and was in self.ids else head)
+        self.spot = self.to = float(max(0, at))
+        self._run()
+        n = len(self.alts[head])
+        access.announce(self, ("1 more copy" if n == 1 else f"{n} more copies") + (" shown" if head in self.opened else " hidden"))
+        return head in self.opened
 
     def _focused_id(self):
         i = round(self.to)
@@ -278,7 +342,7 @@ class SongFlow(QWidget):
         got = self.page.lib.rows(ids)
         rows = [got[x] for x in ids if x in got]
         k = next((n for n, x in enumerate(rows) if x.id == r.id), 0)
-        self.page.play(rows, k, self.title)
+        self.page.play(rows, k, self.title, True)
 
     def menu(self, i: int, at):
         if not 0 <= i < len(self.items):
@@ -288,7 +352,13 @@ class SongFlow(QWidget):
         else:
             r = self.row(i)
             if r is not None:
-                context_menu(self.page, [r], self, at)
+                head = r.id if self.alts.get(r.id) else self.under.get(r.id, 0)
+                extra = None
+                if head:
+                    n, shown = len(self.alts[head]), head in self.opened
+                    words = ("Hide " if shown else "Show ") + ("the other copy" if n == 1 else f"the {n} other copies")
+                    extra = lambda m: m.addAction(words, lambda: self.toggle(head))
+                context_menu(self.page, [r], self, at, extra)
 
     def go(self, i: float, quick: bool = False):
         """Glides there."""
@@ -312,6 +382,11 @@ class SongFlow(QWidget):
         it = self.items[i]
         r = self.row(i)
         t = f"{it[2]}, folder, {count(it[3], 'song')}" if it[0] == "d" else f"{r.title}, {r.artist}" if r is not None else ""
+        if r is not None and self.alts.get(r.id):
+            n = len(self.alts[r.id])
+            t += f", also here as {'1 more copy' if n == 1 else f'{n} more copies'}: the menu shows {'it' if n == 1 else 'them'}"
+        elif r is not None and r.id in self.under:
+            t += ", a copy"
         if t and t != self._told:
             self._told = t
             access.announce(self, t)
@@ -322,8 +397,8 @@ class SongFlow(QWidget):
     def _on_song(self):
         """Another song plays: if nobody is looking around, it glides there."""
         now = self.player.now()
-        if now is not None and self.isVisible() and now.id in self.ids and time.monotonic() - self._touched_at > 5:
-            self.go(self.first + self.ids.index(now.id))
+        if now is not None and self.isVisible() and self.place_of(now.id) >= 0 and time.monotonic() - self._touched_at > 5:
+            self.go(self.place_of(now.id))
             self._touched_at = -99.0
         self._look()
 
@@ -380,8 +455,8 @@ class SongFlow(QWidget):
     def _on_bars(self):
         if self.player.playing and not self.player.paused and not self._timer.isActive():
             now = self.player.now()
-            if now is not None and now.id in self.ids:
-                i = self.first + self.ids.index(now.id)
+            i = self.place_of(now.id) if now is not None else -1
+            if i >= 0:
                 c, _ = self._place(i - self.spot)
                 if -60 < c.y() < self.height() + 60:
                     self.update(QRectF(c.x() - 70, c.y() - 70, 140, 140).toAlignedRect())
@@ -504,6 +579,10 @@ class SongFlow(QWidget):
         self.setFocus(Qt.MouseFocusReason)
         p = e.position()
         if time.perf_counter() - self._shown_at < .30:  # the second half of the click that opened it
+            e.accept()
+            return
+        if e.button() == Qt.LeftButton and self._pill is not None and self._pill[0].adjusted(-4, -6, 4, 6).contains(p):
+            self.toggle(self._pill[1])      # the +1 of the song in the middle: its copies shown or hidden
             e.accept()
             return
         if e.button() == Qt.LeftButton:
@@ -644,12 +723,11 @@ class SongFlow(QWidget):
 
     def folder(self, path: str) -> QPixmap:
         """A folder with covers of what's in it."""
-        base = path.rstrip("\\").replace("%", "|%").replace("_", "|_")
         names = self._covers_in.get(path)
         if names is None:
+            where, args = self.page.lib.folder_where(path)
             names = self._covers_in[path] = [(r[0], r[1]) for r in self.page.lib.db.execute(
-                "SELECT DISTINCT a.cover, a.title FROM songs s JOIN albums a ON a.id = s.album_id WHERE (s.folder = ? COLLATE NOCASE OR s.folder LIKE ? ESCAPE '|') AND a.cover NOT IN ('', '-') LIMIT 4",
-                (path, base + "\\%"))]
+                f"SELECT DISTINCT a.cover, a.title FROM songs s JOIN albums a ON a.id = s.album_id WHERE {where} AND a.cover NOT IN ('', '-') LIMIT 4", args)]
             if len(self._covers_in) > 500:
                 self._covers_in = {path: names}
         pms = [pm for pm in (self.page.covers.get(n, 360) for n, _ in names) if pm is not None]
@@ -745,6 +823,7 @@ class SongFlow(QWidget):
 
     def _list(self, p):
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        self._pill = None
         n = len(self.items)
         o = p.opacity()
         if not n:
@@ -800,6 +879,8 @@ class SongFlow(QWidget):
                 if on:
                     self._playing(p, q)
                 name, sub, low = r.title, ", ".join(x for x in (r.artist, r.album if r.album_id and r.album_id not in self._own else "") if x), clock(r.duration)
+                if r.id in self.under:      # a copy: where it is tells it from the song it's under
+                    sub = "A copy, in " + os.sep.join(os.path.dirname(r.path).split(os.sep)[-2:])
             else:
                 continue
             x = c.x() + s / 2 + 20 + 4 * near
@@ -821,9 +902,15 @@ class SongFlow(QWidget):
                 p.drawText(QRectF(x, c.y() + 20, edge - x, 22), int(Qt.AlignLeft | Qt.AlignVCenter), low)
                 if r is not None:
                     w = QFontMetricsF(f).horizontalAdvance(low)
-                    self._badge(p, x + w + 14, c.y() + 31, r)
+                    end = self._badge(p, x + w + 14, c.y() + 31, r)
+                    n = len(self.alts.get(r.id, ()))
+                    if n:           # here more than once: +1 shows the others after it
+                        pr = QRectF(end + 10, c.y() + 22, PILL_W, 18)
+                        draw_pill(p, pr, n, r.id in self.opened)
+                        if near > .5:
+                            self._pill = (pr, r.id)
             else:
-                self._write(p, t, x, c.y(), size, QFont.Medium, theme.ACCENT if on else "#e4e6f0")
+                self._write(p, t, x, c.y(), size, QFont.Medium, theme.ACCENT if on else "#9da1b4" if r is not None and r.id in self.under else "#e4e6f0")
         p.setOpacity(o)
 
     def _badge(self, p, x, y, r):
@@ -847,6 +934,7 @@ class SongFlow(QWidget):
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(theme.ACCENT))
             p.drawEllipse(QPointF(x + 4 + k * 12, y), 3.4, 3.4)
+        return x + (r.rating or 0) * 12        # where what follows may go
 
     def _playing(self, p, q: QRectF):
         """Three bars over the picture of the one that sounds."""

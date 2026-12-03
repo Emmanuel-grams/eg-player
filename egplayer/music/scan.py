@@ -38,8 +38,9 @@ class Scan:
     def __init__(self, job: dict, emit):
         from . import db, tags
         self.tags, self.dbm = tags, db
+        tags.WORKS_FROM_TITLES = bool(job.get("titles", True))
         self.emit = emit
-        self.lib = db.Library(job["db"])
+        self.lib = db.Library(job["db"], job.get("least", db.LEAST), job.get("share", db.alike.SHARE), job.get("small", db.SMALL))
         self.folders = [f for f in job["folders"] if isinstance(f, str)]
         self.covers = job.get("covers", "")
         self.full = bool(job.get("full"))
@@ -346,11 +347,13 @@ class Scan:
             db, now = self.lib.db, time.time()
             db.execute("BEGIN IMMEDIATE")
             for songs, path, mtime, size, stamp, how in self.todo:
+                songs = [s for s in songs if s.sub or not 0 < s.duration < self.lib.least]     # too short for music: not kept at all
                 keep = [s.sub for s in songs]
                 for sid, sub in db.execute("SELECT id, sub FROM songs WHERE path=?", (path,)).fetchall():
                     if sub not in keep:
                         db.execute("DELETE FROM song_artists WHERE song_id=?", (sid,))
                         db.execute("DELETE FROM song_genres WHERE song_id=?", (sid,))
+                        db.execute("DELETE FROM credits WHERE song_id=?", (sid,))
                         db.execute("DELETE FROM songs WHERE id=?", (sid,))
                 self.lib.put(songs, mtime, size, now, self.cache, how[:2] in (PC, IN), how[:2] == IN)
                 db.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?,?)", (path, mtime, size, stamp, how))

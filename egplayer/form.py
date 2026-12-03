@@ -109,7 +109,7 @@ class Form:
         row = QHBoxLayout()
         lab, val = QLabel(text), QLabel()
         lab.setFixedWidth(self._label_width)
-        val.setFixedWidth(46)
+        val.setFixedWidth(max(46, val.fontMetrics().horizontalAdvance(f"{high}{unit}") + 4))
         val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         val.setProperty("dim", True)
         s = QSlider(Qt.Horizontal)

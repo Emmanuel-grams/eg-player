@@ -62,10 +62,15 @@ class Song:
     genres: list[str] = field(default_factory=list)
     composer: str = ""
     work: str = ""
-    movement: str = ""
+    movement: str = ""             # its name
+    movement_no: int = 0
+    movements: int = 0             # how many the work has
     conductor: str = ""
+    lyricist: str = ""
+    credits: list[tuple[str, str]] = field(default_factory=list)   # (what they did: "piano", "producer"…, who)
     year: int = 0
     track: int = 0
+    tracks: int = 0                # how many the disc has, if the file says
     disc: int = 0
     comp: bool = False
     duration: float = 0.0
@@ -160,25 +165,31 @@ def _float(s) -> float | None:
 
 _ID3 = {"TIT2": "title", "TPE1": "artist", "TPE2": "albumartist", "TALB": "album", "TCON": "genre", "TCOM": "composer", "TPE3": "conductor",
         "TRCK": "track", "TPOS": "disc", "TDRC": "date", "TYER": "date", "TDOR": "origdate", "TBPM": "bpm", "TKEY": "key", "TCMP": "comp",
-        "TSOP": "artistsort", "GRP1": "work", "MVNM": "movement", "TIT1": "grouping"}
+        "TSOP": "artistsort", "GRP1": "work", "MVNM": "movement", "MVIN": "movementpair", "TIT1": "grouping", "TEXT": "lyricist", "TPE4": "remixer"}
 _TXXX = {"replaygain_track_gain": "rg", "replaygain_track_peak": "rgp", "replaygain_album_gain": "rga", "replaygain_album_peak": "rgap",
          "musicbrainz album id": "albumid", "work": "work", "movementname": "movement", "artists": "artists", "compilation": "comp",
-         "initialkey": "key", "album artist": "albumartist", "albumartist": "albumartist"}
+         "initialkey": "key", "album artist": "albumartist", "albumartist": "albumartist", "lyricist": "lyricist", "performer": "performer",
+         "arranger": "arranger", "producer": "producer", "engineer": "engineer", "mixer": "mixer", "remixer": "remixer", "writer": "writer",
+         "movementnumber": "movementno", "movementtotal": "movements", "totaltracks": "tracks", "tracktotal": "tracks"}
 _MP4 = {"\xa9nam": "title", "\xa9ART": "artist", "aART": "albumartist", "\xa9alb": "album", "\xa9gen": "genre", "\xa9wrt": "composer",
         "trkn": "track", "disk": "disc", "\xa9day": "date", "tmpo": "bpm", "cpil": "comp", "soar": "artistsort", "\xa9lyr": "lyrics",
-        "\xa9wrk": "work", "\xa9mvn": "movement"}
+        "\xa9wrk": "work", "\xa9mvn": "movement", "\xa9mvi": "movementno", "\xa9mvc": "movements"}
 _PLAIN = {"title": "title", "artist": "artist", "albumartist": "albumartist", "album artist": "albumartist", "album": "album", "genre": "genre",
           "composer": "composer", "conductor": "conductor", "tracknumber": "track", "track": "track", "discnumber": "disc", "disc": "disc",
           "date": "date", "year": "date", "originaldate": "origdate", "bpm": "bpm", "key": "key", "initialkey": "key",
           "compilation": "comp", "artistsort": "artistsort", "lyrics": "lyrics", "unsyncedlyrics": "lyrics", "unsynced lyrics": "lyrics",
-          "syncedlyrics": "lyrics", "work": "work", "movement": "movement", "movementname": "movement", "artists": "artists", "cuesheet": "cue",
+          "syncedlyrics": "lyrics", "work": "work", "movement": "movementx", "movementnumber": "movementno", "movementtotal": "movements",
+          "movementname": "movement", "artists": "artists", "cuesheet": "cue", "lyricist": "lyricist", "performer": "performer", "arranger": "arranger",
+          "producer": "producer", "engineer": "engineer", "mixer": "mixer", "remixer": "remixer", "writer": "writer", "tracktotal": "tracks",
+          "totaltracks": "tracks",
           "musicbrainz_albumid": "albumid", "replaygain_track_gain": "rg", "replaygain_track_peak": "rgp", "replaygain_album_gain": "rga",
           "replaygain_album_peak": "rgap", "r128_track_gain": "r128", "r128_album_gain": "r128a", "rating": "rating"}
 _ASF = {"title": "title", "author": "artist", "wm/albumartist": "albumartist", "wm/albumtitle": "album", "wm/genre": "genre",
         "wm/composer": "composer", "wm/conductor": "conductor", "wm/tracknumber": "track", "wm/partofset": "disc", "wm/year": "date",
         "wm/beatsperminute": "bpm", "wm/initialkey": "key", "wm/lyrics": "lyrics", "wm/iscompilation": "comp",
         "musicbrainz/album id": "albumid", "replaygain_track_gain": "rg", "replaygain_track_peak": "rgp", "replaygain_album_gain": "rga",
-        "replaygain_album_peak": "rgap", "date": "date", "year": "date"}
+        "replaygain_album_peak": "rgap", "date": "date", "year": "date", "wm/writer": "lyricist", "wm/producer": "producer",
+        "wm/modifiedby": "remixer", "wm/contentgroupdescription": "work", "totaltracks": "tracks"}
 _INFO = {b"INAM": "title", b"IART": "artist", b"IPRD": "album", b"IGNR": "genre", b"ICRD": "date", b"IPRT": "track", b"ITRK": "track", b"IMUS": "composer"}
 
 
@@ -240,12 +251,14 @@ def _collect(f) -> dict[str, list[str]]:
                 put("popm", [str(frame.rating)])
             elif fid == "TCON":
                 put("genre", _list(frame.genres))
+            elif fid in ("TMCL", "TIPL"):  # who played what; who produced, arranged, mixed
+                out.setdefault("people", []).extend(f"{r}\x01{n}" for r, n in list(frame.people)[:64] if str(n).strip())
             elif fid in _ID3:
                 put(_ID3[fid], _list(frame.text))
     elif kind == "MP4Tags":
         for k, v in list(t.items())[:2000]:
             if k in ("trkn", "disk"):
-                put(_MP4[k], [str(v[0][0])] if v and v[0] else [])
+                put(_MP4[k], ["/".join(str(x) for x in v[0][:2])] if v and v[0] else [])
             elif k in _MP4:
                 put(_MP4[k], _list(v) if not isinstance(v, bool) else (["1"] if v else []))
             elif k.lower().startswith("----:com.apple.itunes:"):
@@ -264,6 +277,83 @@ def _collect(f) -> dict[str, list[str]]:
             if name:
                 v = t[k]
                 put(name, _list(list(v) if not isinstance(v, (str, bytes)) else v))
+    return out
+
+
+def _total(s) -> int:
+    """12 out of "5/12" """
+    m = re.match(r"\s*\d{0,5}\s*/\s*(\d{1,5})", str(s))
+    return int(m.group(1)) if m else 0
+
+
+_ROMAN = re.compile(r"^(?=[IVXL])(L?X{0,3})(IX|IV|V?I{0,3})$")
+
+
+def roman(t: str) -> int:
+    """IV → 4, up to 89; 0 if it isn't one"""
+    m = _ROMAN.match(t)
+    if not m or not t:
+        return 0
+    v = {"I": 1, "V": 5, "X": 10, "L": 50}
+    n = 0
+    for a, b in zip(t, t[1:] + " "):
+        n += -v[a] if b != " " and v[b] > v[a] else v[a]
+    return n
+
+
+# "Symphony No. 5 in C minor, Op. 67: I. Allegro con brio", as many classical albums name their songs. Settings, Music, Works from titles
+WORKS_FROM_TITLES = True
+_MOVEMENT = re.compile(r"^(?P<work>.{4,}?):\s+(?P<no>[IVXL]{1,7}|\d{1,2})\.\s+(?P<name>\S.*)$")
+
+
+def _movements(s: Song, one):
+    """The movement's number, how many the work has, its name; from the title when the file says nothing else, if a composer is named."""
+    x = one("movementx")       # Vorbis and APE: MOVEMENT is the number (Picard), or the name (some others)
+    n, total = _number(one("movementpair")), _total(one("movementpair"))
+    if x:
+        if re.fullmatch(r"\s*\d{1,3}\s*(/\s*\d{1,3}\s*)?", x):
+            n, total = n or _number(x), total or _total(x)
+        elif not s.movement:
+            s.movement = x
+    s.movement_no = _number(one("movementno")) or n
+    s.movements = _number(one("movements")) or total
+    if WORKS_FROM_TITLES and not s.work and s.composer and not s.movement:
+        m = _MOVEMENT.match(s.title)
+        if m and (m.group("no").isdigit() or roman(m.group("no"))):
+            s.work, s.movement = m.group("work").strip()[:500], m.group("name").strip()[:500]
+            s.movement_no = s.movement_no or (int(m.group("no")) if m.group("no").isdigit() else roman(m.group("no")))
+    if s.work and s.movement and not s.movement_no:
+        m = re.match(r"^([IVXL]{1,7}|\d{1,2})\.\s+\S", s.movement)
+        if m:
+            s.movement_no = int(m.group(1)) if m.group(1).isdigit() else roman(m.group(1))
+
+
+ROLES = {"mix": "mixer", "dj-mix": "DJ mixer", "djmixer": "DJ mixer", "": "performer"}
+
+
+def credits(t: dict[str, list[str]]) -> list[tuple[str, str]]:
+    """Who else is named, and what they did: performers with their instruments, arrangers, producers, engineers, mixers, writers."""
+    out: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add(role: str, name: str):
+        role = str(role).strip().lower()[:60]
+        role = ROLES.get(role, role)
+        for n in split_artists([name]):
+            k = (role, fold(n))
+            if k not in seen and len(out) < 64:
+                seen.add(k)
+                out.append((role, n[:200]))
+    for p in t.get("people", []):
+        role, _, name = p.partition("\x01")
+        add(role, name)
+    for v in t.get("performer", []):
+        for line in str(v).splitlines():
+            m = re.match(r"^(.*?)\s*\(([^()]*)\)\s*$", line.strip())   # "Yo-Yo Ma (cello)"
+            add(m.group(2), m.group(1)) if m else add("performer", line)
+    for role in ("arranger", "producer", "engineer", "mixer", "remixer", "writer"):
+        for v in t.get(role, []):
+            add(role, v)
     return out
 
 
@@ -403,8 +493,12 @@ def read(path: str) -> Song:
     s.genres = s.genres[:12]
     s.composer = _text("; ".join(dict.fromkeys(t.get("composer", []))))
     s.conductor, s.work, s.movement = one("conductor"), one("work"), one("movement")
+    s.lyricist = _text("; ".join(dict.fromkeys(t.get("lyricist", []))))
+    _movements(s, one)
+    s.credits = credits(t)
     s.year = _year(one("date")) or _year(one("origdate"))
     s.track = _number(one("track")) or s.track
+    s.tracks = _total(one("track")) or _number(one("tracks"))
     s.disc = _number(one("disc"))
     s.comp = one("comp").lower() in ("1", "true", "yes")
     s.bpm = min(999.0, max(0.0, _float(one("bpm")) or 0.0))

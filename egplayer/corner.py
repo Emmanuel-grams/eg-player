@@ -1,15 +1,78 @@
-"""The buttons for the screen saver and full screen: in the tabs' corner, and over a film that fills the screen."""
+"""The buttons for the menu, the screen saver and full screen: in the tabs' corners, and over a film that fills the screen."""
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QPropertyAnimation, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QGraphicsOpacityEffect, QHBoxLayout, QWidget
 
-from . import access, theme
+from . import access, motion, theme
 
 SAVER = ("saver", "Screen saver", "Screen saver (Shift+S): any key ends it")
 FULL = ("fullscreen", "Full screen", "Full screen (F11)")
 WINDOW = ("unfullscreen", "Exit full screen", "Back to the window (F11)")
+SETTINGS = ("settings", "Settings", "All settings (Ctrl+,)")
+
+
+def _mix(a: QColor, b: QColor, k: float) -> QColor:
+    k = max(0.0, min(1.0, k))
+    return QColor.fromRgbF(*(x + (y - x) * k for x, y in zip(a.getRgbF(), b.getRgbF())))
+
+
+class MenuButton(QAbstractButton):
+    """☰ before the page tabs: every menu is behind it (Alt and F10 open it too)."""
+
+    def __init__(self):
+        super().__init__()
+        self.open = False
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAttribute(Qt.WA_Hover)
+        self.setToolTip("Menu (Alt)")
+        self.setAccessibleName("Menu")
+        self._hot = motion.Value(self, self.update)
+
+    def sizeHint(self) -> QSize:
+        return QSize(36, 28)
+
+    minimumSizeHint = sizeHint
+
+    def set_open(self, on: bool):
+        self.open = on
+        self.update()
+
+    def enterEvent(self, e):
+        self._hot.to(1.0, motion.FASTER, motion.FADE)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._hot.to(0.0, motion.FAST, motion.FADE)
+        super().leaveEvent(e)
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        held = self.open or self.isDown()
+        k = 1.0 if held else self._hot.value
+        if k > 0:
+            back = QColor(theme.PRESSED if held else theme.PANEL_2)
+            back.setAlphaF(k)
+            p.setPen(Qt.NoPen)
+            p.setBrush(back)
+            p.drawRoundedRect(r, 6, 6)
+        if self.hasFocus():
+            p.setPen(QPen(QColor(theme.ACCENT if theme.HIGH else "#ffffff"), 2))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 5, 5)
+        ink = QColor(theme.ACCENT if held and theme.HIGH else "#ffffff" if held else theme.TEXT)
+        if theme.icon_families():
+            p.setPen(ink)
+            p.setFont(theme.icon_font(16))
+            p.drawText(r, Qt.AlignCenter, theme.ICONS["menu"])
+        else:
+            p.setPen(QPen(ink, 1.6, Qt.SolidLine, Qt.RoundCap))
+            c = r.center()
+            for dy in (-5, 0, 5):
+                p.drawLine(QPointF(c.x() - 7, c.y() + dy), QPointF(c.x() + 7, c.y() + dy))
 
 
 class CornerButton(QAbstractButton):
@@ -22,7 +85,16 @@ class CornerButton(QAbstractButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
         self.setAttribute(Qt.WA_Hover)
+        self._hot = motion.Value(self, self.update)
         self.set(what)
+
+    def enterEvent(self, e):
+        self._hot.to(1.0, motion.FASTER, motion.FADE)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._hot.to(0.0, motion.FAST, motion.FADE)
+        super().leaveEvent(e)
 
     def set(self, what: tuple):
         if getattr(self, "what", None) == what:
@@ -56,15 +128,18 @@ class CornerButton(QAbstractButton):
     def paintEvent(self, _e):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        hot, h = self.underMouse() and self.isEnabled(), self._h
+        k = self._hot.value if self.isEnabled() else 0.0
+        h = self._h
         r = QRectF(self.rect()).adjusted(.75, .75, -.75, -.75)
         if self._clear:
-            back, edge, ink = QColor(8, 9, 20, 225 if hot else 180), QColor(255, 255, 255, 110 if hot else 60), QColor("#ffffff")
+            back = _mix(QColor(8, 9, 20, 180), QColor(8, 9, 20, 225), k)
+            edge, ink = _mix(QColor(255, 255, 255, 60), QColor(255, 255, 255, 110), k), QColor("#ffffff")
         else:
-            back, edge, ink = QColor(theme.PANEL_2 if hot else theme.PANEL), QColor(theme.TEXT_DIM if hot else theme.BORDER), QColor("#ffffff" if hot else theme.TEXT)
+            back, edge = _mix(QColor(theme.PANEL), QColor(theme.PANEL_2), k), _mix(QColor(theme.BORDER), QColor(theme.TEXT_DIM), k)
+            ink = _mix(QColor(theme.TEXT), QColor("#ffffff"), k)
         if self.isDown():
-            back, ink = QColor(theme.ACCENT), QColor("#141414")
-        p.setPen(QPen(QColor("#ffffff"), 2) if self.hasFocus() else QPen(QColor(theme.ACCENT) if hot else edge, 1.2))
+            back, ink = QColor(theme.ACCENT), QColor(theme.ON_ACCENT)
+        p.setPen(QPen(QColor("#ffffff"), 2) if self.hasFocus() else QPen(_mix(edge, QColor(theme.ACCENT), k), 1.2))
         p.setBrush(back)
         p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
         p.setPen(ink)
@@ -114,10 +189,12 @@ class FilmCorner(QWidget):
             self.show()
             self.raise_()
         self._anim.stop()
-        if access.calm():
+        if not motion.on():
             self._fx.setOpacity(1.0 if on else 0.0)
             self.setVisible(on)
             return
+        self._anim.setDuration(motion.ms(motion.NORMAL if on else motion.FAST))
+        self._anim.setEasingCurve(motion.curve(motion.FADE))
         self._anim.setEndValue(1.0 if on else 0.0)
         self._anim.start()
 

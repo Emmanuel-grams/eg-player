@@ -631,8 +631,17 @@ class DetailsPanel(QWidget):
                 you.append(("ReplayGain, album", f"{r.album_gain:+.2f} dB" + (f", peak {r.album_peak:.4f}" if r.album_peak else "")))
             if r.bpm:
                 you.append(("Tempo", f"{r.bpm:g} BPM"))
+            elif r.abpm:
+                you.append(("Tempo", f"{r.abpm:.1f} BPM, worked out"))
             if r.mkey:
                 you.append(("Key", r.mkey))
+            elif r.akey:
+                from .analysis import camelot, parse_key
+                k = parse_key(r.akey)
+                you.append(("Key", f"{r.akey} ({camelot(*k)}), worked out" if k else r.akey))
+            if r.energy is not None:
+                e = round(r.energy * 100)
+                you.append(("Energy", f"{e} of 100, " + ("calm" if e < 30 else "steady" if e < 55 else "lively" if e < 75 else "very lively")))
             names = [n for (n,) in self.page.lib.db.execute("SELECT DISTINCT p.name FROM playlist_songs s JOIN playlists p ON p.id = s.playlist_id WHERE s.path=? AND s.sub=?", (r.path, r.sub)).fetchall()]
             if names:
                 you.append(("In playlists", ", ".join(names[:8])))

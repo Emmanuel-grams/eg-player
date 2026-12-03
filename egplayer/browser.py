@@ -13,10 +13,10 @@ from PySide6.QtGui import (QColor, QFont, QFontMetrics, QGuiApplication, QKeySeq
                            QPixmap, QPolygonF, QShortcut)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel,
                                QLineEdit, QListView, QListWidget, QMenu, QMessageBox, QPushButton, QSlider, QSplitter,
-                               QStackedWidget, QStyle, QStyledItemDelegate, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                               QStackedWidget, QStyle, QStyledItemDelegate, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
-from . import access, appicon, media, scanner, sources, theme
+from . import access, appicon, media, motion, scanner, sources, theme
 from .library import Details, Library, Previews, Video, is_under, norm
 from .lists import Lists
 from .movie import spoken_time
@@ -609,7 +609,7 @@ class MediaBrowser(QWidget):
         sl = QVBoxLayout(side)
         sl.setContentsMargins(8, 10, 8, 10)
         sl.setSpacing(8)
-        self.tree = QTreeWidget()
+        self.tree = theme.RowTree()
         self.tree.setObjectName("browserTree")
         self.tree.setHeaderHidden(True)
         self.tree.setColumnCount(2)
@@ -680,7 +680,7 @@ class MediaBrowser(QWidget):
         self.empty = QLabel()
         self.empty.setAlignment(Qt.AlignCenter)
         self.empty.setProperty("dim", True)
-        self.body = QStackedWidget()
+        self.body = motion.pages(QStackedWidget(), 0)
         self.body.addWidget(self.grid)
         self.body.addWidget(self.empty)
         ml.addWidget(self.body, 1)
@@ -706,7 +706,7 @@ class MediaBrowser(QWidget):
         split.setCollapsible(1, False)
         side.setMinimumWidth(170)
 
-        self.pages = QStackedWidget()
+        self.pages = motion.pages(QStackedWidget(), 10)
         self.pages.addWidget(split)
         self.pages.addWidget(self._welcome())
         lay = QVBoxLayout(self)

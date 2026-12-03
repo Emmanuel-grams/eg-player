@@ -162,7 +162,7 @@ class Bare(QObject):
         pm.fill(Qt.transparent)
         p = QPainter(pm)
         hole = QRect((self._holder or s).mapTo(w, QPoint(0, 0)), (self._holder or s).size())
-        for c in (w.menuBar(), w.tabs, w.statusBar(), getattr(self.view, "bar", None)):
+        for c in (w.tabs, w.statusBar(), getattr(self.view, "bar", None)):
             if c is not None and c.isVisible():
                 at = c.mapTo(w, QPoint(0, 0))
                 p.fillRect(QRect(at, c.size()), QColor("#070812"))

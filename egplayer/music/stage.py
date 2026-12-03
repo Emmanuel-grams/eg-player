@@ -290,7 +290,10 @@ class MapLayout:
             groups.setdefault(k, []).append(a)
             names.setdefault(k, name)
             what.setdefault(k, w)
-        order = sorted(groups, key=lambda k: (k == "~", -len(groups[k]), fold(names[k]), k))
+        if getattr(of, "ordered", False):  # in the order of their keys (from calm to lively)
+            order = sorted(groups, key=lambda k: (k == "~", k))
+        else:
+            order = sorted(groups, key=lambda k: (k == "~", -len(groups[k]), fold(names[k]), k))
         sizes = [len(groups[k]) for k in order]
         best = None
         area = sum((_wide(n, max(1, round(math.sqrt(n / 1.55)))) + GAP) * (HEAD + max(1, round(math.sqrt(n / 1.55))) * PITCH + GAP) for n in sizes) or 1.0

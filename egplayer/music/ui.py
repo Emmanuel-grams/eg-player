@@ -19,7 +19,8 @@ KIND_WORD = {"same": "untouched", "changed": "changed by you", "less": "made sma
 SELECT = "#3a2419"
 SELECT_TEXT = "#ff9a68"
 GLYPHS = {"prev": "", "next": "", "heart": "", "heart_on": "", "lyrics": "", "eq": "", "note": "", "more": "",
-          "search": "", "radio": "", "sort": "", "down": "", "up": "", "person": "", "album": "", "folder": ""}
+          "search": "", "radio": "", "sort": "", "down": "", "up": "", "person": "", "album": "", "folder": "",
+          "right": "", "blocked": ""}
 theme.ICONS.update({k: v for k, v in GLYPHS.items() if k not in theme.ICONS})
 
 
@@ -91,6 +92,72 @@ class Elided(QLabel):
     def setText(self, t):
         super().setText(t)
         self.setToolTip(t if QFontMetricsF(self.font()).horizontalAdvance(t) > self.width() > 20 else "")
+
+
+class Link(Elided):
+    """A name that goes somewhere when it's clicked (the song in the look that's open, its artist), underlined under the mouse;
+    a right-click asks for its menu. Enter or Space, with the keyboard."""
+    clicked = Signal()
+    menuWanted = Signal(QPoint)
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self._on, self._hot, self._tip = False, False, ""
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAttribute(Qt.WA_Hover)
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(lambda at: self._on and self.menuWanted.emit(self.mapToGlobal(at)))
+
+    def set_link(self, on: bool, tip: str = ""):
+        """Whether it goes anywhere now, and where, in words"""
+        self._on, self._tip = bool(on), tip
+        self.setCursor(Qt.PointingHandCursor if on else Qt.ArrowCursor)
+        self.setAccessibleDescription(tip if on else "")
+        self.setText(self.text())
+
+    def setText(self, t):
+        super().setText(t)
+        full = QFontMetricsF(self.font()).horizontalAdvance(t) > self.width() > 20
+        self.setToolTip("\n".join(x for x in ((t if full else ""), self._tip if getattr(self, "_on", False) else "") if x))
+
+    def enterEvent(self, e):
+        self._hot = True
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._hot = False
+        self.update()
+        super().leaveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self._on and self.rect().contains(e.position().toPoint()):
+            self.clicked.emit()
+            e.accept()
+            return
+        super().mouseReleaseEvent(e)
+
+    def keyPressEvent(self, e):
+        if self._on and e.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            self.clicked.emit()
+            return
+        super().keyPressEvent(e)
+
+    def focusInEvent(self, e):
+        self.update()
+        super().focusInEvent(e)
+
+    def focusOutEvent(self, e):
+        self.update()
+        super().focusOutEvent(e)
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        f = QFont(self.font())
+        f.setUnderline(self._on and (self._hot or self.hasFocus()))
+        p.setFont(f)
+        p.setPen(QColor(self._color or theme.TEXT))
+        p.drawText(self.rect(), int(self.alignment() | Qt.AlignVCenter), elide(self.text(), f, self.width()))
 
 
 class Switch(QWidget):
@@ -457,12 +524,17 @@ class PathView(QWidget):
             self.steps = s
             self.setAccessibleName("Signal path: " + "; ".join(f"{a}, {b}, {KIND_WORD[k]}" for a, b, k in s) if s else "Signal path")
             self.updateGeometry()
-            if not self.across:
-                self.setMinimumHeight(max(1, len(s)) * 46 + 6)
             self.update()
 
+    # a step's height: its name with the detail below it; on one line when the room is short. It asks for the room for all of them,
+    # but needs only a few lines: a song with many steps never makes the window taller than the screen.
+    ROW, LINE = 46, 22
+
     def sizeHint(self):
-        return QSize(260, 52 if self.across else max(1, len(self.steps)) * 46 + 6)
+        return QSize(260, 52 if self.across else max(1, len(self.steps)) * self.ROW + 6)
+
+    def minimumSizeHint(self):
+        return QSize(120, 52 if self.across else min(max(1, len(self.steps)), 3) * self.LINE + 6)
 
     def paintEvent(self, _e):
         p = QPainter(self)
@@ -474,6 +546,9 @@ class PathView(QWidget):
             p.drawText(self.rect(), Qt.AlignCenter, "Nothing plays")
             return
         n = len(self.steps)
+        if not self.across and n * self.ROW + 6 > self.height():
+            self._paint_short(p, bold, small)
+            return
         for i, (a, b, k) in enumerate(self.steps):
             if self.across:
                 w = self.width() / n
@@ -493,6 +568,32 @@ class PathView(QWidget):
             p.setPen(QColor(theme.TEXT_DIM))
             t = b if k in ("same", "idle") and a != "Output" else f"{b}"
             p.drawText(QRectF(x + 20, y + 18, tw, 18), Qt.AlignVCenter, elide(t, small, tw))
+
+    def _paint_short(self, p: QPainter, bold: QFont, small: QFont):
+        """Too little room for two lines a step: one line each, as tall as there's room for; what doesn't fit is counted."""
+        steps, n = self.steps, len(self.steps)
+        rh = max(float(self.LINE), min(float(self.ROW), (self.height() - 6) / n))
+        fit = max(1, int((self.height() - 6) // rh))
+        if fit < n:
+            steps = steps[:fit - 1] + [("…", f"{n - fit + 1} more: the signal button in the bar shows every step", "idle")]
+        tw = self.width() - 24
+        for i, (a, b, k) in enumerate(steps):
+            y = i * rh + 2.0
+            cy = y + rh / 2
+            p.setPen(Qt.NoPen)
+            if i + 1 < len(steps):
+                p.setBrush(QColor(theme.BORDER))
+                p.drawRect(QRectF(6, cy + 5, 2, rh - 10))
+            p.setBrush(QColor(KIND_COLOR[k]))
+            p.drawEllipse(QRectF(2, cy - 5, 10, 10))
+            name = elide(a, bold, tw * .55)
+            nw = QFontMetricsF(bold).horizontalAdvance(name)
+            p.setFont(bold)
+            p.setPen(QColor(theme.TEXT))
+            p.drawText(QRectF(22, y, nw + 2, rh), Qt.AlignVCenter, name)
+            p.setFont(small)
+            p.setPen(QColor(theme.TEXT_DIM))
+            p.drawText(QRectF(22 + nw + 8, y, max(0.0, tw - nw - 8), rh), Qt.AlignVCenter, elide(b, small, tw - nw - 8))
 
 
 class SignalButton(QToolButton):
@@ -557,8 +658,10 @@ class SignalButton(QToolButton):
 
 
 class LyricsView(QWidget):
-    """The lyrics, the line that's sung in the middle. A click on a line goes there."""
+    """The lyrics, the line that's sung in the middle, a translation line under each where there's one. A click on a line goes
+    there; the right button, what can be done (lyrics by listening, karaoke)."""
     sought = Signal(float)
+    menu = Signal(QPoint)
 
     def __init__(self, player: MusicPlayer, size: float = 25, stage: bool = False):
         super().__init__()
@@ -566,7 +669,7 @@ class LyricsView(QWidget):
         self.setAccessibleName("Lyrics")
         self.setMouseTracking(True)
         self._y = self._to = 0.0
-        self._rows: list[tuple[float, float, list[str]]] = []
+        self._rows: list[tuple[float, float, list[str], list[str]]] = []   # (top, height, the line wrapped, its translation)
         self._width = 0
         self._line = -2
         self._hover = -1
@@ -574,6 +677,8 @@ class LyricsView(QWidget):
         self._anim = QTimer(self, interval=16, timeout=self._step)
         player.lyricsChanged.connect(self._new)
         player.positionChanged.connect(self._on_pos)
+        player.lyricsNoted.connect(self.update)
+        player.settingsChanged.connect(lambda k: self._new() if k == "lyrics_tr" else None)
         self._new()
 
     def _new(self):
@@ -600,6 +705,11 @@ class LyricsView(QWidget):
                 line = t
         return out + [line]
 
+    def _tr_font(self) -> QFont:
+        f = font(self.size * .62, QFont.Normal)
+        f.setItalic(True)
+        return f
+
     def _layout(self):
         if self._width == self.width() and len(self._rows) == len(self.player.lyrics.lines):
             return
@@ -607,10 +717,14 @@ class LyricsView(QWidget):
         self._rows, y = [], 0.0
         f = self._font(True)
         lh = QFontMetricsF(f).height() * 1.04
+        tf = self._tr_font()
+        th = QFontMetricsF(tf).height() * 1.04
+        show_tr = self.player.lyrics_tr and self.player.lyrics.translated
         for x in self.player.lyrics.lines:
             parts = self._wrap(x.text, f, max(60, self.width() - 12))
-            h = lh * len(parts) if x.text else lh * .6
-            self._rows.append((y, h, parts))
+            tr = self._wrap(x.tr, tf, max(60, self.width() - 12)) if show_tr and x.tr else []
+            h = (lh * len(parts) if x.text else lh * .6) + th * len(tr)
+            self._rows.append((y, h, parts, tr))
             y += h + self.size * .42
         self._all = y
 
@@ -624,7 +738,7 @@ class LyricsView(QWidget):
             self._line = i
             self._layout()
             if 0 <= i < len(self._rows) and time.monotonic() - self._hand > 4:
-                y, h, _ = self._rows[i]
+                y, h, _, _ = self._rows[i]
                 self._to = y + h / 2
             elif i < 0 and time.monotonic() - self._hand > 4:
                 self._to = self._rows[0][1] / 2 if self._rows else 0.0
@@ -668,7 +782,7 @@ class LyricsView(QWidget):
     def _hit(self, y: float) -> int:
         self._layout()
         top = self._top()
-        return next((i for i, (a, h, _) in enumerate(self._rows) if a + top <= y <= a + top + h), -1)
+        return next((i for i, (a, h, _, _) in enumerate(self._rows) if a + top <= y <= a + top + h), -1)
 
     def mouseMoveEvent(self, e):
         i = self._hit(e.position().y()) if self.player.lyrics.timed else -1
@@ -680,6 +794,9 @@ class LyricsView(QWidget):
     def leaveEvent(self, e):
         self._hover = -1
         self.update()
+
+    def contextMenuEvent(self, e):
+        self.menu.emit(e.globalPos())
 
     def mouseReleaseEvent(self, e):
         i = self._hit(e.position().y()) if self.player.lyrics.timed and e.button() == Qt.LeftButton else -1
@@ -693,16 +810,23 @@ class LyricsView(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.TextAntialiasing)
         ly = self.player.lyrics
+        note = self.player.lyrics_note
         if not ly:
             if not self.stage:
                 p.setFont(font(15))
                 p.setPen(QColor(255, 255, 255, 150))
-                p.drawText(self.rect(), Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap, "No lyrics here.\n\nPut an .lrc or .txt file with the song's name beside it, or have them in its tags." if self.player.now() else "")
+                p.drawText(self.rect(), Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap, (note or "No lyrics here.\n\nPut an .lrc or .txt "
+                           "file with the song's name beside it, or have them in its tags; or right-click here to have them written "
+                           "by listening, on this PC.") if self.player.now() else "")
+            elif note:
+                p.setFont(font(15))
+                p.setPen(QColor(255, 255, 255, 190))
+                p.drawText(self.rect().adjusted(0, 0, 0, -18), Qt.AlignHCenter | Qt.AlignBottom | Qt.TextWordWrap, note)
             return
         self._layout()
         top, h = self._top(), self.height()
         align = Qt.AlignHCenter if self.stage else Qt.AlignLeft
-        for i, (y, rh, parts) in enumerate(self._rows):
+        for i, (y, rh, parts, _tr) in enumerate(self._rows):
             y += top
             if y + rh < 0 or y > h:
                 continue
@@ -748,6 +872,26 @@ class LyricsView(QWidget):
                         p.drawText(r, int(align | Qt.AlignVCenter), part)
                         p.restore()
                 passed += len(part) + 1
+            if self._rows[i][3]:
+                tf = self._tr_font()
+                th = QFontMetricsF(tf).height() * 1.04
+                p.setFont(tf)
+                p.setPen(QColor(255, 255, 255, int(c.alpha() * .62)))
+                ty = y + (lh * len(parts) if ly.lines[i].text else lh * .6)
+                for k, part in enumerate(self._rows[i][3]):
+                    p.drawText(QRectF(0, ty + k * th, self.width(), th), int(align | Qt.AlignVCenter), part)
+        # what it is: a draft by listening, or listening now
+        mark = note or ({"written": "A draft: written by listening, on this PC", "timed": "Timed by listening, on this PC: a draft"}
+                        .get(ly.draft, ""))
+        if mark:
+            p.setFont(font(11 if not self.stage else 12))
+            fm = QFontMetricsF(p.font())
+            r = QRectF(0, h - fm.height() - 2, self.width(), fm.height() + 2)
+            if self.stage:
+                p.setPen(QColor(0, 0, 0, 150))
+                p.drawText(r.translated(0, 1), int(Qt.AlignHCenter | Qt.AlignVCenter), mark)
+            p.setPen(QColor(255, 255, 255, 150))
+            p.drawText(r, int((Qt.AlignHCenter if self.stage else Qt.AlignRight) | Qt.AlignVCenter), mark)
 
 
 class CoverView(QWidget):
@@ -800,11 +944,26 @@ def context_menu(page, rows, parent: QWidget, at: QPoint, extra=None) -> QMenu |
     """What can be done with songs, the same everywhere."""
     if not rows:
         return None
-    pl = page.player
     m = QMenu(parent)
+    fill_song_menu(m, page, rows, extra)
+    m.popup(at)
+    return m
+
+
+def fill_song_menu(m: QMenu, page, rows, extra=None):
+    """The song menu's actions, into m (context_menu shows it)"""
+    pl = page.player
+    m.setToolTipsVisible(True)
     m.addAction("Play", lambda: page.play(rows, 0))
     m.addAction("Play next", lambda: pl.add(rows, True))
     m.addAction("Add to the queue", lambda: pl.add(rows))
+    radio = m.addMenu("Song radio")
+    one = len(rows) == 1
+    radio.addAction("Songs like this" if one else "Songs like these", lambda: page.start_radio(rows))
+    radio.addAction("Like this, but calmer" if one else "Like these, but calmer", lambda: page.start_radio(rows, "calmer"))
+    radio.addAction("Like this, but livelier" if one else "Like these, but livelier", lambda: page.start_radio(rows, "livelier"))
+    if len(rows) >= 2:
+        radio.addAction("A path from the first to the last", lambda: page.start_path(rows[0], rows[-1]))
     sub = m.addMenu("Add to playlist")
     sub.addAction("New playlist…", lambda: page.new_playlist([r.uid for r in rows]))
     lists = [(i, n) for i, n, rule in page.lib.playlists() if not rule]
@@ -815,6 +974,13 @@ def context_menu(page, rows, parent: QWidget, at: QPoint, extra=None) -> QMenu |
     m.addSeparator()
     fav = all(r.fav for r in rows)
     m.addAction("Not a favourite any more" if fav else "Favourite", lambda: pl.favourite(rows, not fav))
+    held = all(page.lib.is_held(r) for r in rows)
+    a = m.addAction("Never play by itself")
+    a.setCheckable(True)
+    a.setChecked(held)
+    a.setToolTip("Kept out of albums and lists that play on, shuffles, song radio, AutoMix's next song and Surprise me: it plays "
+                 "when you choose it yourself, with a double-click or Play")
+    a.triggered.connect(lambda on: page.hold(rows, on))
     rate = m.addMenu("Rating")
     for k in range(6):
         a = rate.addAction("None" if not k else count(k, "star"), lambda k=k: pl.rate(rows, k))
@@ -827,12 +993,20 @@ def context_menu(page, rows, parent: QWidget, at: QPoint, extra=None) -> QMenu |
     if r.artist and r.album_id is not None:
         m.addAction("Go to the artist", lambda: page.go("artist", r.artist))
     m.addAction("Show in the folder", lambda: page.show_file(r.path))
+    if len(rows) <= 4:
+        m.addAction("Compare these" if len(rows) > 1 else "Compare with other versions", lambda: page.show_compare([x.path for x in rows]))
+    m.addAction("Export as you hear it…", lambda: page.show_deliver(list(dict.fromkeys(x.path for x in rows))))
+    m.addAction("Lyrics by listening…", lambda: page.listen_lyrics(rows))
+    m.addAction("Check for faults…", lambda: page.show_deliver(list(dict.fromkeys(x.path for x in rows)), True))
+    files = list(dict.fromkeys(x.path for x in rows if not x.sub))
+    a = m.addAction("Edit tags…", lambda: page.show_tags(files))
+    if not files:
+        a.setEnabled(False)
+        a.setToolTip("Songs from a cue sheet: their names are in the .cue file")
     m.addAction("Properties…", lambda: page.properties(r))
     if extra:
         m.addSeparator()
         extra(m)
-    m.popup(at)
-    return m
 
 
 class ScanBar(QWidget):
@@ -914,6 +1088,78 @@ class Welcome(QWidget):
             x.setVisible(not busy)
 
 
+class MoreButton(QToolButton):
+    """Studio's way into its now playing, which shows far more than lyrics: the song's waveform, spectrum, equalizer, lyrics,
+    signal path, levels and what's next. A word, not an icon: "…" opens a menu everywhere else. The chevron says which way it
+    goes, up into the view and down back out of it; while the view is open it's lit as a chosen item is. Its name stays the
+    same for a screen reader, which says whether it's pressed."""
+    OPEN_TIP = "More about this song: its waveform, spectrum, lyrics, levels and what's next (T)"
+    BACK_TIP = "Back to your music (T)"
+
+    def __init__(self):
+        super().__init__()
+        self.setText("More")
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAttribute(Qt.WA_Hover)
+        self.setAccessibleName("More about this song")
+        self.setFixedHeight(30)
+        self.toggled.connect(self._said)
+        self._said(False)
+
+    def set_open(self, on: bool):
+        """Whether the view it opens is the one shown (clicked isn't sent)"""
+        if self.isChecked() != bool(on):
+            self.setChecked(bool(on))
+
+    def _said(self, on: bool):
+        self.setToolTip(self.BACK_TIP if on else self.OPEN_TIP)
+        self.setAccessibleDescription(self.BACK_TIP.split(" (")[0] if on else "Opens the waveform, spectrum, lyrics, levels and what's next")
+        self.update()
+
+    def _fonts(self):
+        return font(12.5, QFont.Medium), theme.icon_font(9) if theme.icon_families() else font(10)
+
+    def sizeHint(self):
+        f, _ = self._fonts()
+        return QSize(round(10 + QFontMetricsF(f).horizontalAdvance(self.text()) + 6 + 12 + 10), 30)
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        r = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        on, hot, down = self.isChecked(), self.underMouse(), self.isDown()
+        fill = QColor(SELECT) if on else QColor(255, 255, 255, 14 if down else 20) if (hot or down) else QColor(0, 0, 0, 0)
+        if on and (hot or down):
+            fill = fill.lighter(118)
+        edge = QColor(theme.ACCENT) if on else QColor(theme.BORDER).lighter(140 if hot else 115)
+        if on:
+            edge.setAlpha(150)
+        p.setPen(QPen(edge, 1))
+        p.setBrush(fill)
+        p.drawRoundedRect(r, 4, 4)
+        if self.hasFocus():                     # the bar's buttons show the keyboard's place in white
+            p.setPen(QPen(QColor("#ffffff"), 2))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 3, 3)
+        f, gf = self._fonts()
+        ink = QColor(SELECT_TEXT) if on else QColor(theme.TEXT)
+        if not self.isEnabled():
+            ink = QColor(theme.TEXT_DIM)
+        p.setFont(f)
+        p.setPen(ink)
+        tw = QFontMetricsF(f).horizontalAdvance(self.text())
+        p.drawText(QRectF(10, 0, tw + 1, r.height() + 1), Qt.AlignLeft | Qt.AlignVCenter, self.text())
+        p.setFont(gf)
+        p.setPen(ink if on or hot else QColor(theme.TEXT_DIM))
+        g = theme.ICONS["down" if on else "up"] if theme.icon_families() else ("▾" if on else "▴")
+        p.drawText(QRectF(10 + tw + 6, 0, 12, r.height() + 1), Qt.AlignCenter, g)
+
+
 class MusicBar(QFrame):
     """The bar at the bottom. The same controls in the same order in every look."""
 
@@ -931,13 +1177,22 @@ class MusicBar(QFrame):
         self.cover.setCursor(Qt.PointingHandCursor)
         self.cover.setToolTip("Now playing")
         self.cover.clicked.connect(page.toggle_now)
-        self.title, self.artist = Elided("", 14, QFont.DemiBold, c), Elided("", 12.5, QFont.Normal, dim)
+        # the song's name goes to it in the look that's open, the artist's to the artist; a right-click: the song's menu
+        self.title, self.artist = Link("", 14, QFont.DemiBold, c), Link("", 12.5, QFont.Normal, dim)
+        self.title.setAccessibleName("Song playing")
+        self.artist.setAccessibleName("Its artist")
+        self.title.clicked.connect(lambda: page.show_song())
+        self.artist.clicked.connect(self._to_artist)
+        for x in (self.title, self.artist):
+            x.menuWanted.connect(self._song_menu)
         self.fav = button("heart", "Favourite", 38, 16, c)
         self.fav.setCheckable(True)
         self.fav.clicked.connect(self._on_fav)
-        self.shuffle = button("shuffle", "Shuffle (Ctrl+Shift+H)", 38, 15, dim)
+        self.shuffle = button("shuffle", "Shuffle (Ctrl+Shift+H). Right-click for more ways to shuffle", 38, 15, dim)
         self.shuffle.setCheckable(True)
         self.shuffle.clicked.connect(lambda on: pl.set_shuffle(on))
+        self.shuffle.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.shuffle.customContextMenuRequested.connect(lambda at: page.shuffle_menu(self.shuffle.mapToGlobal(at)))
         self.prev = button("prev", "Previous song (Shift+P)", 38, 16, c)
         self.prev.clicked.connect(pl.previous)
         self.playb = button("play", "Play (Space)", 44, 18, round_=True)
@@ -957,8 +1212,12 @@ class MusicBar(QFrame):
             t.setMinimumWidth(QFontMetricsF(f).horizontalAdvance("00:00.0" if style == "studio" else "0:00") + 4)
         self.t0.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.signal = SignalButton(pl)
-        self.lyr = button("lyrics", "Lyrics (Ctrl+L)", 38, 16, c)
-        self.lyr.clicked.connect(page.toggle_lyrics)
+        if style == "studio":       # Studio's now playing shows far more than lyrics: More, in and out of it
+            self.lyr = MoreButton()
+            self.lyr.clicked.connect(lambda: (page.toggle_now(), self.lyr.set_open(page.in_now)))
+        else:
+            self.lyr = button("lyrics", "Lyrics (Ctrl+L)", 38, 16, c)
+            self.lyr.clicked.connect(page.toggle_lyrics)
         self.queue = button("playlist", "Queue (Q)", 38, 16, c)
         self.queue.setCheckable(True)
         self.queue.clicked.connect(page.toggle_queue)
@@ -1050,6 +1309,16 @@ class MusicBar(QFrame):
                 wid.setVisible(show)
         self.leftw.setMinimumWidth(150 if w > 700 else 110)
 
+    def _to_artist(self):
+        r = self.player.now()
+        if r is not None and r.artist:
+            self.page.go("artist", r.artist)
+
+    def _song_menu(self, at: QPoint):
+        r = self.player.now()
+        if r is not None:
+            context_menu(self.page, [self.page.lib.by_path(r.path, r.sub or 0) or r], self, at)
+
     def _on_fav(self, on):
         r = self.player.now()
         if r is not None:
@@ -1071,6 +1340,9 @@ class MusicBar(QFrame):
 
     def refresh(self):
         pl, r = self.player, self.player.now()
+        look = {"library": "Library", "studio": "Studio", "stage": "Stage"}.get(self.style_, "")
+        self.title.set_link(r is not None, f"Show it in {look}. Right-click for the song's menu")
+        self.artist.set_link(r is not None and bool(r.artist), "Go to the artist. Right-click for the song's menu")
         self.title.setText(r.title if r else "Nothing plays")
         self.artist.setText(r.artist or r.album if r else "")
         self.cover.set(r.cover if r else "", r.album or r.title if r else "", r.artist if r else "")
@@ -1096,3 +1368,5 @@ class MusicBar(QFrame):
 
     def showEvent(self, e):
         self._pos(self.player.pos)
+        if isinstance(self.lyr, MoreButton):   # lit in Studio's now playing, not in Studio itself
+            self.lyr.set_open(self.page.in_now)

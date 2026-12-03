@@ -4,7 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QButtonGroup, QComboBox, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QVBoxLayout
 
-from . import access, theme
+from . import access, motion, theme
 from .enhance import Enhance
 from .form import Form
 from .slidepanel import SlidePanel
@@ -38,7 +38,7 @@ class EnhancePanel(SlidePanel, Form):
         tabs = QHBoxLayout()
         tabs.setContentsMargins(10, 2, 10, 4)
         tabs.setSpacing(4)
-        self.pages = QStackedWidget()
+        self.pages = motion.pages(QStackedWidget(), 6)
         group = QButtonGroup(self)
         for i, (name, build) in enumerate((("Sound", self._sound), ("Picture", self._picture), ("Comfort", self._comfort),
                                            ("Subtitles", self._subtitles))):

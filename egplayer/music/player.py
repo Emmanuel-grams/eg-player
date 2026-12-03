@@ -16,13 +16,33 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from .. import equalizer, paths, power
 from . import engine as eng
-from . import enhance
+from . import automix, enhance
 from . import lyrics as lyr
 from .db import Library, Row
 
 OFF, ALL, ONE = "off", "all", "one"
 LEVELS = ("off", "auto", "song", "album")
-REFERENCE = -18.0      # LUFS, ReplayGain 2
+DITHERS = ("none", "tpdf", "shaped")
+DITHER_NAMES = {"none": "none, plainly rounded", "tpdf": "TPDF", "shaped": "TPDF, shaped"}
+CONVERTERS = ("quick", "good", "best", "finest")
+CONVERTER_NAMES = {"quick": "FFmpeg's own converter", "good": "soxr, 20 bits", "best": "soxr, 28 bits", "finest": "soxr, 33 bits"}
+MODES = ("stereo", "mono", "sides", "left", "right")
+MODE_NAMES = {"stereo": "stereo", "mono": "mono (the middle alone)", "sides": "the sides alone", "left": "left alone, in both",
+              "right": "right alone, in both"}
+LOWEST = -50.0         # dB the volume goes down to, before silence
+# karaoke: how much the voice in the middle is turned down (percent of it taken out between the crossovers), and where it begins
+KARAOKE = (0, 50, 80, 100)
+KARAOKE_NAMES = {0: "Off", 50: "Voice half as loud", 80: "Voice much quieter", 100: "Voice as low as it goes"}
+KARAOKE_LO = (80, 100, 150)
+KARAOKE_LO_NAMES = {80: "Low voices too (some bass goes)", 100: "Most voices", 150: "All the bass kept"}
+REFERENCE = -18.0      # LUFS, ReplayGain 2: what a ReplayGain tag's gain brings a song to
+# Even volume, as Spotify does it: a song (or its album, as it plays through) is brought to one of three levels by ITU-R BS.1770,
+# measured on this PC or read from ReplayGain tags. Normal and Quiet lift a soft song only as far as its highest true peak stays
+# 1 dB below full scale; Loud lifts it all the way and lets the peak guard (a look-ahead true-peak limiter) catch what goes over,
+# as Spotify's Loud has a limiter. With the peak guard off, Loud keeps the 1 dB too.
+TARGETS = {"loud": -11.0, "normal": -14.0, "quiet": -19.0}
+TARGET_NAMES = {"loud": "Loud", "normal": "Normal", "quiet": "Quiet"}
+CEILING = -1.0         # dBTP a soft song's peaks may be lifted to
 BACK_AT = 3.0          # "previous" goes to the start of the song after this long
 COUNTS = 0.5           # a song counts as played after half of it, or four minutes
 
@@ -61,11 +81,15 @@ class Queue:
         self.items: list[Row] = []
         self.at = -1
         self.shuffle = False
+        self.balance = "songs"  # shuffled by songs; by albums, each kept in order; by artists, each as often as any other
         self.repeat = OFF
         self._plain: list[Row] | None = None
         self.rnd = random.Random()
+        self.serial = 0         # one more each time it's set anew: what goes on with it knows whether it's still this one
 
     def set(self, rows: list[Row], at: int = 0):
+        """A new queue. at: where it starts; with shuffle on, -1 shuffles them all, the first of them first."""
+        self.serial += 1
         self.items, self._plain = list(rows), None
         self.at = max(0, min(at, len(rows) - 1)) if rows else -1
         if self.shuffle and rows:
@@ -77,7 +101,36 @@ class Queue:
             self.at = 0
 
     def _mix(self, rows: list[Row]):
-        """Shuffled, with songs of the same artist kept apart where that's possible."""
+        """Shuffled, with songs of the same artist kept apart where that's possible; or whole albums shuffled, their songs in order;
+        or artists taken in turns, so one with three songs comes as often as one with three hundred, until its songs run out."""
+        if self.balance == "albums":
+            groups: dict = {}
+            for r in rows:
+                groups.setdefault(automix.album_of(r) or os.path.dirname(r.path), []).append(r)
+            order = list(groups.values())
+            self.rnd.shuffle(order)
+            rows[:] = [r for g in order for r in sorted(g, key=lambda r: (r.disc or 0, r.track or 0, r.path, r.sub))]
+            return
+        if self.balance == "artists":
+            groups = {}
+            for r in rows:
+                groups.setdefault((r.artist or "").casefold(), []).append(r)
+            for g in groups.values():
+                self.rnd.shuffle(g)
+            out, last = [], None
+            live = list(groups.values())
+            while live:
+                self.rnd.shuffle(live)
+                if last is not None and len(live) > 1 and live[0] is last:
+                    live.append(live.pop(0))
+                for g in live:
+                    out.append(g.pop())
+                last = live[-1]
+                live = [g for g in live if g]
+                if last not in live:
+                    last = None
+            rows[:] = out
+            return
         self.rnd.shuffle(rows)
         for i in range(1, len(rows)):
             if rows[i].artist == rows[i - 1].artist:
@@ -85,6 +138,12 @@ class Queue:
                     if rows[k].artist != rows[i - 1].artist:
                         rows[i], rows[k] = rows[k], rows[i]
                         break
+
+    def mixed(self, rows: list[Row]) -> list[Row]:
+        """These, in the order the shuffle as it's set would put them"""
+        rows = list(rows)
+        self._mix(rows)
+        return rows
 
     def set_shuffle(self, on: bool):
         if on == self.shuffle:
@@ -157,6 +216,7 @@ class MusicPlayer(QObject):
     queueChanged = Signal()
     positionChanged = Signal(float)
     lyricsChanged = Signal()
+    lyricsNoted = Signal()           # lyrics_note: what listening for the song's words is doing
     waveChanged = Signal()
     settingsChanged = Signal(str)
     failed = Signal(str)             # something to tell
@@ -168,13 +228,16 @@ class MusicPlayer(QObject):
         super().__init__(parent)
         self.lib, self.qs, self.eq = library, qs, eq
         self.engine: eng.Engine | None = None
+        self.leave_compare = None           # set while versions are compared
         self.broken = ""                # why there's no engine
         self.queue = Queue()
+        self.go_on = None               # what the queue goes on with when it ends: () -> [Row]
         self.source = ""                # what the queue was made of, in words
         self.playing = self.paused = False
         self.pos = self._shown = 0.0
         self.stop_after = False
         self.lyrics = lyr.Lyrics()
+        self.lyrics_note = ""
         self.state = eng.State()
         self._serial = 1
         self._map: dict[int, Row] = {}
@@ -183,13 +246,15 @@ class MusicPlayer(QObject):
         self._changes = self._errors = self._ended = 0
         self._counted = False
         self._heard = 0.0
+        self._play, self._play_secs = 0, 0.0    # the diary's row for the song playing, once it counts, and its seconds so far
         self._bad_in_row = 0
         self._token = 0
         self._resume_at = 0.0
         self._muted = False
         g = lambda k, d, t: qs.value("music/" + k, d, type=t)
         self.volume = max(0.0, min(1.0, g("volume", 1.0, float)))
-        self.level = g("level", "off", str) if g("level", "off", str) in LEVELS else "off"
+        self.level = g("level", "auto", str) if g("level", "auto", str) in LEVELS else "auto"
+        self.target = g("target", "normal", str) if g("target", "normal", str) in TARGETS else "normal"
         self.preamp = max(-12.0, min(12.0, g("preamp", 0.0, float)))
         self.output = g("output", "", str)
         self.exclusive = bool(g("exclusive", False, bool))
@@ -197,9 +262,40 @@ class MusicPlayer(QObject):
         self.mono = g("mono", 0, int) if g("mono", 0, int) in (0, 1, 2) else 0
         self.crossfeed = max(0.0, min(1.0, g("crossfeed", 0.0, float)))
         self.crossfade = max(0.0, min(12.0, g("crossfade", 0.0, float)))
+        # AutoMix: one song into the next on the beat, where what was worked out allows it (automix.py)
+        self.automix = bool(g("automix", False, bool))
+        self.automix_beats = g("automix_beats", 16, int) if g("automix_beats", 16, int) in automix.LENGTHS else 16
+        self.automix_stretch = g("automix_stretch", 6, int) if g("automix_stretch", 6, int) in automix.STRETCHES else 6
+        self.mix_plan: automix.Plan | None = None   # for the change to the next song, if there's one
+        self.want_traits = None                      # asks for songs to be worked out at once (rows)
+        # karaoke: the voice in the middle turned down by this much (percent), between karaoke_lo Hz and 8 kHz
+        self.karaoke = g("karaoke", 0, int) if g("karaoke", 0, int) in KARAOKE else 0
+        self.karaoke_lo = g("karaoke_lo", 100, int) if g("karaoke_lo", 100, int) in KARAOKE_LO else 100
+        self.lyrics_tr = bool(g("lyrics_tr", True, bool))     # the translation line shown, where there's one
+        # the sound's path (P4)
+        self.guard = bool(g("guard", True, bool))
+        self.dither = g("dither", "tpdf", str) if g("dither", "tpdf", str) in DITHERS else "tpdf"
+        self.converter = g("converter", "best", str) if g("converter", "best", str) in CONVERTERS else "best"
+        self.follow = bool(g("follow", True, bool))
+        self.asio_left = max(0, min(63, g("asio_left", 0, int)))
+        self.asio_right = max(0, min(63, g("asio_right", 1, int)))
+        self.asio_buffer = max(0, min(32768, g("asio_buffer", 0, int)))
+        self.drivers: dict[str, eng.Driver] = {}     # what ASIO drivers said of themselves, once asked
+        self.driver_errors: dict[str, str] = {}      # or why they couldn't
+        # the monitor section: for listening now, so not kept, but for how much dim takes and the calibration
+        self.dim_db = max(-40.0, min(-3.0, g("dim_db", -20.0, float)))
+        try:
+            self.cal_db = float(g("cal_db", "", str)) if g("cal_db", "", str) else None
+        except ValueError:
+            self.cal_db = None
+        self.cal_spl = max(40.0, min(120.0, g("cal_spl", 83.0, float)))
+        self.monitor = {"mode": "stereo", "swap": False, "flip_left": False, "flip_right": False}
+        self.dimmed = False
+        self.noise = 0
         self.speed = 1.0
         self.pitch = 0
         self.fx = enhance.Enhancements(qs, lambda: self.engine, self)
+        self.remaster_for = None      # (path, sub) -> Remaster's processors for that song by strength: set by the music page
         self.fx.changed.connect(self._on_fx)
         self._ir: dict[tuple, int] = {}      # impulse recordings the engine has: (id, file) -> rate
         self._ir_ready.connect(self._on_ir)
@@ -214,6 +310,7 @@ class MusicPlayer(QObject):
             pass
         self.queue.repeat = g("repeat", OFF, str) if g("repeat", OFF, str) in (OFF, ALL, ONE) else OFF
         self.queue.shuffle = bool(g("shuffle", False, bool))
+        self.queue.balance = str(g("shuffle_by", "songs", str)) if str(g("shuffle_by", "songs", str)) in ("songs", "albums", "artists") else "songs"
         self._timer = QTimer(self, interval=33, timeout=self._poll)
         self._save = QTimer(self, singleShot=True, interval=1500, timeout=self.save)
         self._lyrics_ready.connect(self._on_lyrics)
@@ -229,9 +326,12 @@ class MusicPlayer(QObject):
                 self.broken = str(e)
                 self.failed.emit("Music can't be played: " + self.broken)
                 return False
-            self.engine.output(eng.EXCLUSIVE if self.exclusive else eng.SHARED, self.output)
+            self._apply_path()
+            self._apply_output()
             self.engine.volume(self._vol())
             self._apply_shape()
+            self._apply_karaoke()
+            self._apply_monitor()
             self._apply_eq()
             self._apply_filter()
             self._ir = {}
@@ -241,31 +341,114 @@ class MusicPlayer(QObject):
             self._changes, self._errors, self._ended = s.changes, s.errors, s.ended
         return self.engine is not None
 
+    def configure(self, other: eng.Engine, eq: bool = True, fx: bool = True, aids: bool = False, song=None):
+        """Another engine set up to sound as this one does (for exporting): its equalizer, enhancements, and if asked the listening aids
+        (balance, mono, crossfeed). Speed and the volume aren't part of it. `song` (with .path and .sub): Remaster as for that one."""
+        keep = self.engine
+        self.engine = other
+        try:
+            other.eq([], 0.0)
+            if eq:
+                self._apply_eq()
+            other.shape(self.balance, self.mono, self.crossfeed, 0.0) if aids else other.shape(0.0, 0, 0.0, 0.0)
+            rack = []
+            if fx:
+                own = song is not None and self.remaster_for is not None
+                rack = self.fx.rack_with(self.remaster_for(song.path, getattr(song, "sub", 0))) if own else self.fx.rack()
+            other.fx(rack, self.fx.match and not self.fx.leveled() if fx else False)
+        finally:
+            self.engine = keep
+
     def shutdown(self):
+        try:
+            self._note_heard()
+        except Exception:
+            pass
         self.save()
         self._timer.stop()
         power.keep_awake("music")
         if self.engine is not None:
             self.engine.close()
             self.engine = None
+        eng.asio_release()
 
     def _vol(self) -> float:
-        return 0.0 if self._muted else self.volume if self.volume in (0.0, 1.0) else 10 ** (-50 * (1 - self.volume) ** 1.2 / 20)
+        v = 0.0 if self._muted else self.volume if self.volume in (0.0, 1.0) else 10 ** (LOWEST * (1 - self.volume) ** 1.2 / 20)
+        return v * 10 ** (self.dim_db / 20) if self.dimmed and v else v
 
     def gain(self, row: Row, at: int = -1) -> float:
-        """How a song is turned down or up, linear."""
+        """How a song is turned down or up, linear: to the level chosen (TARGETS), by itself or as part of its album."""
         if self.level == "off":
             return 1.0
-        items = self.queue.items
-        album = self.level == "album"
-        if self.level == "auto" and row.album_id and 0 <= at < len(items):  # in an album that runs on, all the same
-            album = any(0 <= k < len(items) and items[k].album_id == row.album_id and items[k] is not row for k in (at - 1, at + 1)) and not self.queue.shuffle
-        g = row.album_gain if album and row.album_gain is not None else row.gain
-        if g is None and row.lufs is not None:
-            g = REFERENCE - row.lufs
-        if g is None:
+        lufs, peak = self.loudness(row, self._by_album(row, at))
+        if lufs is None:
             return 1.0
-        return 10 ** (max(-24.0, min(15.0, g + self.preamp)) / 20)
+        g = TARGETS.get(self.target, -14.0) + self.preamp - lufs
+        if g > 0 and peak is not None and not (self.target == "loud" and self.guard):
+            g = max(0.0, min(g, CEILING - peak))
+        return 10 ** (max(-24.0, min(15.0, g)) / 20)
+
+    def _by_album(self, row: Row, at: int) -> bool:
+        """Whether a song is levelled as part of its album: always (album), never (song), or as it plays through its album (auto)"""
+        if self.level != "auto":
+            return self.level == "album"
+        items, own = self.queue.items, automix.album_of(row)
+        if not own or not 0 <= at < len(items) or self.queue.shuffle:
+            return False
+        return any(0 <= k < len(items) and automix.album_of(items[k]) == own and items[k] is not row for k in (at - 1, at + 1))
+
+    def loudness(self, row: Row, album: bool = False) -> tuple[float | None, float | None]:
+        """(LUFS, highest true peak in dBTP) of a song, or of its album: from ReplayGain tags, or as measured on this PC. An album
+        measured on this PC counts once each of its songs is; until then, the song alone."""
+        if album:
+            if row.album_gain is not None:
+                return REFERENCE - row.album_gain, 20 * math.log10(row.album_peak) if row.album_peak and row.album_peak > 0 else None
+            got = self._album_loudness(row)
+            if got is not None:
+                return got
+        if row.gain is not None:
+            return REFERENCE - row.gain, 20 * math.log10(row.peak) if row.peak and row.peak > 0 else row.true_peak
+        if row.lufs is not None:
+            return row.lufs, row.true_peak
+        return None, None
+
+    def _album_loudness(self, row: Row) -> tuple[float, float | None] | None:
+        """An album's loudness from its songs' as measured: their energy, weighed by how long they are"""
+        own = automix.album_of(row)
+        if not own:
+            return None
+        col = "own_album" if getattr(row, "own_album", None) == own else "album_id"
+        try:
+            got = self.lib.db.execute(f"SELECT duration, lufs, true_peak FROM songs WHERE {col} = ? AND sound = 0", (own,)).fetchall()
+        except Exception:
+            return None
+        if not got or any(l is None for _, l, _ in got):
+            return None
+        total = sum(max(0.1, d or 0) for d, _, _ in got)
+        e = sum(max(0.1, d or 0) * 10 ** (l / 10) for d, l, _ in got) / total
+        peaks = [p for _, _, p in got if p is not None]
+        return 10 * math.log10(max(e, 1e-12)), (max(peaks) if peaks else None)
+
+    def level_words(self, row: Row, at: int = -1) -> str:
+        """What even volume does to a song, in words: +2.5 dB, the album to Normal (-14 LUFS), held back by its peaks"""
+        album = self._by_album(row, at)
+        lufs, _peak = self.loudness(row, album)
+        if lufs is None:
+            return "not measured yet"
+        t = TARGETS.get(self.target, -14.0)
+        g = 20 * math.log10(self.gain(row, at))
+        want = t + self.preamp - lufs
+        words = f"{g:+.1f} dB, {'the album' if album else 'the song'} to {TARGET_NAMES.get(self.target, 'Normal')} ({t:.0f} LUFS)".replace("-", "−")
+        if want > 0 and g < min(15.0, want) - .05:
+            words += ", lifted only as far as its peaks allow"
+        return words
+
+    def _regain(self):
+        """The level of the song playing and the next, anew"""
+        now = self.now()
+        if now is not None and self.engine is not None:
+            self.engine.gain(self._id, self.gain(now, self.queue.at))
+        self._plan_next()
 
     def _apply_eq(self):
         if self.engine is None:
@@ -352,6 +535,126 @@ class MusicPlayer(QObject):
         if self.engine is not None:
             self.engine.shape(self.balance, self.mono, self.crossfeed, self.crossfade)
 
+    def _apply_karaoke(self):
+        if self.engine is not None:
+            self.engine.karaoke(self.karaoke / 100, self.karaoke_lo, 8000.0)
+
+    @property
+    def asio(self) -> str:
+        """The ASIO driver music plays through, or ""."""
+        return self.output[5:] if self.output.startswith("asio:") else ""
+
+    def _apply_output(self):
+        if self.engine is None:
+            return
+        if self.asio:
+            self.engine.asio(self.asio_left, self.asio_right, self.asio_buffer)
+            self.engine.output(eng.ASIO, self.asio)
+        else:
+            self.engine.output(eng.EXCLUSIVE if self.exclusive else eng.SHARED, self.output)
+
+    def _apply_path(self):
+        if self.engine is not None:
+            self.engine.path(self.guard, DITHERS.index(self.dither), CONVERTERS.index(self.converter), self.follow)
+
+    def _apply_monitor(self):
+        if self.engine is not None:
+            m = self.monitor
+            self.engine.monitor(MODES.index(m["mode"]), m["swap"], m["flip_left"], m["flip_right"])
+
+    def driver(self, name: str = "", ask: bool = True) -> eng.Driver | None:
+        """What an ASIO driver (the one in use if no name) says of itself. Asking loads it, unless it's playing: done once, then
+        kept, unless `ask` is "again"."""
+        name = name or self.asio
+        if not name:
+            return None
+        if ask == "again" or ask and name not in self.drivers and name not in self.driver_errors:
+            d = eng.asio_info(name)
+            if d is not None:
+                self.drivers[name] = d
+                self.driver_errors.pop(name, None)
+            else:
+                self.drivers.pop(name, None)
+                self.driver_errors[name] = eng.asio_error
+        return self.drivers.get(name)
+
+    # ------------------------------------------------------------------ the monitor section
+    def level_db(self) -> float | None:
+        """The volume in dB, as the device gets it (without dimming or silence); None: all the way down."""
+        v = self.volume
+        return None if v <= 0 else 0.0 if v >= 1 else LOWEST * (1 - v) ** 1.2
+
+    def set_level_db(self, db: float):
+        db = max(LOWEST + 0.1, min(0.0, db))
+        self.set_volume(1.0 if db >= 0 else 1 - (-db / -LOWEST) ** (1 / 1.2))
+
+    def spl(self) -> float | None:
+        """How loud -20 dBFS pink noise is where you sit now, in dB SPL, once calibrated."""
+        db = self.level_db()
+        if self.cal_db is None or db is None or self._muted:
+            return None
+        return self.cal_spl + db - self.cal_db + (self.dim_db if self.dimmed else 0.0)
+
+    def calibrate(self, spl: float | None = None):
+        """This volume is the reference: -20 dBFS pink noise measures `spl` dB SPL (or as before)."""
+        if spl is not None:
+            self.cal_spl = max(40.0, min(120.0, float(spl)))
+            self.qs.setValue("music/cal_spl", self.cal_spl)
+        db = self.level_db()
+        if db is not None:
+            self.cal_db = db
+            self.qs.setValue("music/cal_db", f"{db:.3f}")
+        self.settingsChanged.emit("calibration")
+
+    def forget_calibration(self):
+        self.cal_db = None
+        self.qs.setValue("music/cal_db", "")
+        self.settingsChanged.emit("calibration")
+
+    def to_reference(self):
+        if self.cal_db is not None:
+            self.set_dim(False)
+            self.set_level_db(self.cal_db)
+
+    def set_dim(self, on: bool):
+        self.dimmed = bool(on)
+        if self.engine is not None:
+            self.engine.volume(self._vol())
+        self.settingsChanged.emit("dim")
+
+    def set_monitor(self, **kw):
+        """mode (stereo, mono, sides, left, right), swap, flip_left, flip_right"""
+        for k, v in kw.items():
+            if k in self.monitor and (k != "mode" or v in MODES):
+                self.monitor[k] = v if k == "mode" else bool(v)
+        if self._need():
+            self._apply_monitor()
+        self.settingsChanged.emit("monitor")
+
+    def monitor_on(self) -> bool:
+        m = self.monitor
+        return m["mode"] != "stereo" or m["swap"] or m["flip_left"] or m["flip_right"]
+
+    def monitor_text(self) -> str:
+        m = self.monitor
+        parts = [MODE_NAMES[m["mode"]]] if m["mode"] != "stereo" else []
+        if m["swap"]:
+            parts.append("left and right exchanged")
+        flips = [w for w, on in (("left", m["flip_left"]), ("right", m["flip_right"])) if on]
+        if flips:
+            parts.append(" and ".join(flips) + " turned over")
+        return ", ".join(parts)
+
+    def set_noise(self, which: int):
+        """Pink noise to calibrate with: 0 off, 1 left, 2 right, 3 both. Music pauses for it."""
+        which = which & 3
+        if which and self.playing and not self.paused:
+            self.set_paused(True)
+        self.noise = which
+        if self._need():
+            self.engine.noise(which)
+        self.settingsChanged.emit("noise")
+
     def _apply_filter(self):
         if self.engine is not None:
             chain = ""
@@ -369,14 +672,24 @@ class MusicPlayer(QObject):
         self.qs.setValue("music/" + key, value)
         if self.engine is not None:
             if key in ("output", "exclusive"):
-                self.engine.output(eng.EXCLUSIVE if self.exclusive else eng.SHARED, self.output)
+                self._apply_output()
                 self._apply_eq()
+            elif key in ("guard", "dither", "converter", "follow"):
+                self._apply_path()
+                if key == "guard" and self.level != "off" and self.target == "loud":
+                    self._regain()
+            elif key in ("asio_left", "asio_right", "asio_buffer"):
+                self.engine.asio(self.asio_left, self.asio_right, self.asio_buffer)
+            elif key == "dim_db" and self.dimmed:
+                self.engine.volume(self._vol())
             elif key in ("balance", "mono", "crossfeed", "crossfade"):
                 self._apply_shape()
-            elif key in ("level", "preamp"):
-                now = self.now()
-                if now is not None:
-                    self.engine.gain(self._id, self.gain(now, self.queue.at))
+            elif key in ("automix", "automix_beats", "automix_stretch"):
+                self._plan_next()
+            elif key in ("karaoke", "karaoke_lo"):
+                self._apply_karaoke()
+            elif key in ("level", "preamp", "target"):
+                self._regain()
                 self._plan_next()
         self.settingsChanged.emit(key)
 
@@ -410,11 +723,85 @@ class MusicPlayer(QObject):
         self.queueChanged.emit()
         self.settingsChanged.emit("shuffle")
 
+    def set_balance(self, kind: str):
+        """Shuffle by songs, albums or artists"""
+        kind = kind if kind in ("songs", "albums", "artists") else "songs"
+        self.queue.balance = kind
+        self.qs.setValue("music/shuffle_by", kind)
+        if self.queue.shuffle:  # what's to come, shuffled anew that way
+            self.queue.set_shuffle(False)
+            self.queue.set_shuffle(True)
+            self._plan_next()
+            self.queueChanged.emit()
+        self.settingsChanged.emit("shuffle_by")
+
     def set_repeat(self, kind: str):
         self.queue.repeat = kind
         self.qs.setValue("music/repeat", kind)
         self._plan_next()
         self.settingsChanged.emit("repeat")
+
+    def let_go(self, paths) -> dict | None:
+        """The tag editor is about to write these files: the engine lets go of the ones it has open. Says what to go on with
+        (take_back), or None if it had none of them."""
+        if self.engine is None or not self.playing:
+            return None
+        norm = {os.path.normcase(p) for p in paths}
+        now = self.now()
+        cur = now is not None and os.path.normcase(now.path) in norm
+        nxt = 0 <= self._next_at < len(self.queue.items) and self._next_id and os.path.normcase(self.queue.items[self._next_at].path) in norm
+        if not cur and not nxt:
+            return None
+        held = ([now.path] if cur else []) + ([self.queue.items[self._next_at].path] if nxt else [])
+        state = {"cur": cur, "row": now, "pos": self.pos, "paused": self.paused, "heard": self._heard, "held": held}
+        if cur:
+            self._timer.stop()
+            self.engine.stop()
+        else:
+            self._next_id = 0
+            self.engine.next(None)
+        return state
+
+    def take_back(self, state: dict | None, moved: dict[str, str] | None = None):
+        """Goes on where it was after let_go, with the file's new name if it has one."""
+        if not state or self.engine is None:
+            return
+        if state["cur"]:
+            row = state["row"]
+            if self.now() is not row or not self.playing:     # something else was played meanwhile
+                return
+            new = (moved or {}).get(row.path)
+            if new and not os.path.exists(row.path) and os.path.exists(new):
+                row.path = new
+            self._id = self._new_id(row)
+            self.engine.play(row.path, max(0.0, state["pos"]), row.begin or 0.0, row.finish or 0.0, self.gain(row, self.queue.at), self._id,
+                             self.paused)
+            self._changes = self.engine.poll().changes
+            self.pos, self._heard = state["pos"], state["heard"]
+            self._timer.start()
+        self._plan_next()
+
+    def renew(self, moved: dict[str, str]):
+        """Songs changed by the tag editor: the queue's own follow, with their new name and tags. moved: old path → new path."""
+        if not moved:
+            return
+        now = self.now()
+        hit = False
+        for row in {id(r): r for r in self.queue.items + (self.queue._plain or [])}.values():
+            new = moved.get(row.path)
+            if new is None:
+                continue
+            fresh = self.lib.by_path(new, row.sub)
+            if fresh is None:
+                row.path = new
+            else:
+                for name in Row.__slots__:
+                    setattr(row, name, getattr(fresh, name))
+            hit = hit or row is now
+        self.queueChanged.emit()
+        if hit:
+            self.songChanged.emit()
+            self.stateChanged.emit()
 
     # ------------------------------------------------------------------ playing
     def now(self) -> Row | None:
@@ -425,8 +812,31 @@ class MusicPlayer(QObject):
         r = self.now()
         return r.duration or 0.0 if r is not None else 0.0
 
-    def play(self, rows: list[Row], at: int = 0, source: str = ""):
+    def choose(self, rows: list[Row], at: int = -1, chosen=None) -> tuple[list[Row], int]:
+        """What of these is played or queued: songs that never play by themselves stay out, and so do second copies of one song,
+        except the one chosen. chosen: True, the song at `at` was chosen (a double-click); None, only when it's the only one;
+        "all", every song was (files opened). Says (the songs, where `at` is among them now, -1 for none)."""
+        if chosen == "all" or not rows:
+            return list(rows), at
+        keep = rows[at] if 0 <= at < len(rows) and (chosen is True or len(rows) == 1) else None
+        lib = self.lib
+        out = [r for r in rows if r is keep or not lib.is_held(r)]
+        out = lib.one_each_rows(out, keep)
+        if at < 0:
+            return out, -1
+        if keep is not None:
+            return out, next((i for i, r in enumerate(out) if r is keep), 0)
+        left = {id(r) for r in out}
+        later = next((r for r in rows[at:] if id(r) in left), None)
+        return out, next((i for i, r in enumerate(out) if r is later), 0)
+
+    def play(self, rows: list[Row], at: int = 0, source: str = "", chosen=None):
+        """chosen: see choose()"""
         if not rows:
+            return
+        rows, at = self.choose(rows, at, chosen)
+        if not rows:
+            self.failed.emit("These songs play only when you choose one of them yourself.")
             return
         self.queue.set(rows, at)
         self.source = source
@@ -438,6 +848,8 @@ class MusicPlayer(QObject):
         row = self.queue.items[at] if 0 <= at < len(self.queue.items) else None
         if row is None or not self._need():
             return
+        if self.leave_compare is not None:      # versions were being compared: that's over now
+            self.leave_compare()
         self._note_heard()
         self.queue.at = at
         self._id = self._new_id(row)
@@ -466,19 +878,51 @@ class MusicPlayer(QObject):
         if self.engine is None or not self.playing:
             return
         at = -1 if self.stop_after else self.queue.following()
+        last = self.queue.repeat == ALL and self.queue.at == len(self.queue.items) - 1   # a big shuffle goes on before it repeats
+        if (at < 0 or last) and not self.stop_after and self.go_on is not None and self.queue.items:  # the last one: more to come?
+            try:
+                more = self.go_on()
+                more = self.choose(more)[0] if more else []
+            except Exception:
+                more = []
+            if more:
+                self.queue.insert(more, False)
+                self.queueChanged.emit()
+                at = self.queue.following()
         row = self.queue.items[at] if at >= 0 else None
         self._next_at = at
+        self.mix_plan = None
         if row is None:
             self._next_id = 0
             self.engine.next(None)
         else:
             self._next_id = self._new_id(row)
-            self.engine.next(row.path, row.begin or 0.0, row.finish or 0.0, self.gain(row, at), self._next_id)
+            self.mix_plan = self._mix(self.now(), row)
+            self.engine.next(row.path, row.begin or 0.0, row.finish or 0.0, self.gain(row, at), self._next_id, mix=self.mix_plan, after=self._id)
+
+    def _mix(self, a: Row | None, b: Row) -> automix.Plan | None:
+        """AutoMix's plan for the change from a to b, or None for the usual change: it's off, b follows a on its album, or what was
+        worked out doesn't allow it (if a song isn't worked out yet, it's asked for, and the change planned again when it is)"""
+        if not self.automix or a is None or b is None or a is b or automix.runs_on(a, b):
+            return None
+        try:
+            ta, tb = self.lib.traits(a.path, a.sub or 0), self.lib.traits(b.path, b.sub or 0)
+        except Exception:
+            return None
+        if ta is None or tb is None:
+            if self.want_traits is not None:  # not worked out yet (not one that was tried and couldn't be)
+                self.want_traits([r for r, t in ((a, ta), (b, tb)) if t is None and not self.lib.worked_out(r.path, r.sub or 0)])
+            return None
+        p = automix.plan(ta, tb, self.automix_beats, self.automix_stretch / 100)
+        if p is not None and self.pos > p.ramp_from - 0.5:  # too late for this one: where it would have begun has gone by
+            return None
+        return p
 
     def _changed(self):
         """Another song: everything about it."""
         self._counted = False
         self._heard = 0.0
+        self._play, self._play_secs = 0, 0.0
         self._token += 1
         row, token = self.now(), self._token
         self.lyrics = lyr.Lyrics()
@@ -503,6 +947,22 @@ class MusicPlayer(QObject):
         if token == self._token:
             self.lyrics = got
             self.lyricsChanged.emit()
+
+    def reload_lyrics(self):
+        """The song's lyrics looked for again (a draft made or taken away)"""
+        row, token = self.now(), self._token
+        if row is None:
+            return
+        try:
+            got = lyr.find(row.path, row.sub, row.title)
+        except Exception:
+            got = lyr.Lyrics()
+        self._on_lyrics(token, got)
+
+    def note_lyrics(self, text: str):
+        if text != self.lyrics_note:
+            self.lyrics_note = text
+            self.lyricsNoted.emit()
 
     def toggle(self):
         if not self.playing:
@@ -584,9 +1044,16 @@ class MusicPlayer(QObject):
         self.settingsChanged.emit("stop_after")
 
     # ------------------------------------------------------------------ the queue
-    def add(self, rows: list[Row], soon: bool = False):
+    def add(self, rows: list[Row], soon: bool = False, chosen=None):
+        """One song queued is chosen; of several, those that never play by themselves stay out (see choose())"""
         if not rows:
             return
+        if len(rows) > 1 and chosen != "all":
+            many = len(rows)
+            rows, _ = self.choose(rows, -1, chosen)
+            if not rows:
+                self.failed.emit(f"These {many} songs play only when you choose one of them yourself.")
+                return
         rows = [Row([getattr(r, k) for k in Row.__slots__]) for r in rows]  # the same song may be in it twice
         empty = not self.queue.items
         self.queue.insert(rows, soon)
@@ -648,13 +1115,21 @@ class MusicPlayer(QObject):
     def _note_heard(self):
         """Counts the song that ends now, if enough of it was heard."""
         r = self.now()
-        if r is None or self._counted or not self.playing:
+        if r is None or not self.playing:
+            return
+        if self._counted:   # the diary: how long it was listened to, in the end
+            if self._play and self._heard > self._play_secs + 1:
+                try:
+                    self.lib.heard(self._play, self._heard)
+                except Exception:
+                    pass
+                self._play_secs = self._heard
             return
         d = r.duration or 0
         if self._heard >= 240 or d and self._heard >= d * COUNTS:
             self._counted = True
             try:
-                self.lib.played(r, self._heard)
+                self._play, self._play_secs = self.lib.played(r, self._heard), self._heard
             except Exception:
                 return
             r.plays = (r.plays or 0) + 1
@@ -706,7 +1181,7 @@ class MusicPlayer(QObject):
         text = " ".join(why.split())
         if "No such file" in text or row is not None and not os.path.exists(row.path):
             text = "the file isn't there any more"
-        elif "sound device" in text or "exclusive mode" in text:
+        elif "sound device" in text or "exclusive mode" in text or "ASIO" in text or "outputs chosen" in text or "kind of sample" in text:
             self.failed.emit(text)
             return
         else:
@@ -803,7 +1278,7 @@ class MusicPlayer(QObject):
             out.append(("Speed", f"{self.speed:g}x" + (f", {self.pitch:+d} semitones" if self.pitch else ""), "changed"))
         g = self.gain(r, self.queue.at)
         if self.level != "off":
-            out.append(("Level", f"{20 * math.log10(g):+.1f} dB" if g != 1 else "not measured yet" if r.gain is None and r.lufs is None else "0 dB", "changed" if g != 1 else "idle"))
+            out.append(("Level", self.level_words(r, self.queue.at), "changed" if g != 1 else "idle"))
         own = self.filters.get(self.output)
         if own:
             out.append(("Filters", f"{own['name']}, {len(own['bands'])} bands", "changed"))
@@ -821,19 +1296,49 @@ class MusicPlayer(QObject):
         if self.balance:
             out.append(("Balance", f"{abs(self.balance) * 100:.0f} % to the {'right' if self.balance > 0 else 'left'}", "changed"))
         if self._vol() != 1:
-            out.append(("Volume", "muted" if self._muted or not self.volume else f"{20 * math.log10(self._vol()):.1f} dB", "changed"))
-        if any(k == "changed" for _, _, k in out):
-            used = s.guard < 0.999
-            out.append(("Peak guard", f"{20 * math.log10(max(1e-3, s.guard)):.1f} dB just now" if used else "ready, not needed", "changed" if used else "idle"))
+            out.append(("Volume", "muted" if self._muted or not self.volume else f"{20 * math.log10(self._vol()):.1f} dB" + (" (dimmed)" if self.dimmed else ""), "changed"))
+        changed = any(k == "changed" for _, _, k in out)
+        if not self.guard:
+            over = f": {s.overs} samples went beyond full scale in this song" if s.overs else ", nothing went beyond full scale in this song"
+            out.append(("Peak guard", "off" + over, "less" if s.overs else "idle"))
+        elif changed or s.guard_events:
+            out.append(("Peak guard", self.guard_text(s), "changed" if s.guard_events or s.guard < 0.999 else "idle"))
+        if self.monitor_on():
+            out.append(("Monitor", self.monitor_text(), "changed"))
+        if self.noise:
+            out.append(("Calibration", "pink noise from the " + ("left" if self.noise == 1 else "right" if self.noise == 2 else "both"), "changed"))
         rate = r.rate or 0
         if s.out_rate and rate and s.out_rate != rate:
-            out.append(("Converted", f"{rate / 1000:g} to {s.out_rate / 1000:g} kHz, with soxr", "changed"))
+            out.append(("Converted", f"{rate / 1000:g} to {s.out_rate / 1000:g} kHz, with {CONVERTER_NAMES[self.converter]}", "changed"))
+        if s.out_rate and 0 < s.out_bits < 32 and not s.neutral and (changed or self.monitor_on()):
+            out.append(("Dither", f"{DITHER_NAMES[self.dither]}, to {s.out_bits} bits", "changed" if self.dither != "none" else "less"))
         if s.out_rate:
-            how = "exclusive" if s.kind == eng.EXCLUSIVE else "through Windows' mixer" if s.kind == eng.SHARED else ""
-            out.append(("Output", f"{s.device}, {how}, {s.out_bits}/{s.out_rate / 1000:g}".replace(", ,", ","), "same" if s.kind == eng.EXCLUSIVE and s.out_bits >= min(24, r.bits or 24) else "less"))
+            own = s.kind in (eng.EXCLUSIVE, eng.ASIO)
+            how = "exclusive" if s.kind == eng.EXCLUSIVE else "ASIO" if s.kind == eng.ASIO else "through Windows' mixer" if s.kind == eng.SHARED else ""
+            bits = eng.ASIO_TYPES.get(s.asio_type, f"{s.out_bits}-bit") if s.kind == eng.ASIO else f"{s.out_bits}-bit"
+            out.append(("Output", f"{s.device}, {how}, {bits}, {s.out_rate / 1000:g} kHz, {self.delay_text(s)}".replace(", ,", ","),
+                        "same" if own and s.out_bits >= min(24, r.bits or 24) else "less"))
         else:
-            out.append(("Output", "exclusive" if self.exclusive else "through Windows' mixer", "idle"))
+            out.append(("Output", f"ASIO, {self.asio}" if self.asio else "exclusive" if self.exclusive else "through Windows' mixer", "idle"))
         return out
+
+    @staticmethod
+    def guard_text(s) -> str:
+        """What the peak guard did in this song."""
+        if s.guard_events:
+            n = s.guard_events
+            secs = s.guard_frames / max(1, s.out_rate or 48000)
+            return (f"came in {'once' if n == 1 else f'{n} times'} in this song, at most {20 * math.log10(max(1e-6, s.guard_most)):.1f} dB, "
+                    f"for {secs:.1f} s in all")
+        return f"{20 * math.log10(max(1e-3, s.guard)):.1f} dB just now" if s.guard < 0.999 else "on, not needed in this song"
+
+    @staticmethod
+    def delay_text(s) -> str:
+        """How far behind the device is: its own figure (ASIO's driver), its buffer, or what Windows' mixer holds."""
+        if not s.out_rate:
+            return ""
+        frames = s.latency + eng.LOOK + max(0, s.fx_lat)
+        return f"{frames / s.out_rate * 1000:.1f} ms behind ({frames} frames)"
 
     def signal_word(self) -> tuple[str, str]:
         """In a few words, and which of the four it is."""

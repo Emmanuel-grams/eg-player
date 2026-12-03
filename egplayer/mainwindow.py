@@ -8,17 +8,16 @@ import sys
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QLocale, QPoint, QProcess, QSettings, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QActionGroup, QCursor, QKeySequence, QPainter, QPixmap
+from PySide6.QtCore import QEvent, QLocale, QObject, QPoint, QPointF, QProcess, QRectF, QSettings, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QActionGroup, QColor, QCursor, QHoverEvent, QKeyEvent, QKeySequence, QPainter, QPixmap
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QDialog, QFileDialog, QInputDialog, QLabel, QMainWindow,
                                QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSplitter, QStackedWidget, QTabBar,
-                               QToolButton, QVBoxLayout, QWidget)
+                               QToolButton, QToolTip, QVBoxLayout, QWidget)
 
 import time
 
-from . import access, backup, captions, discs, fileassoc, fullscreen, paths, power, saver, sources, theme, updater
+from . import access, backup, captions, discs, fileassoc, fullscreen, motion, paths, power, saver, sources, theme, tray, updater
 from .access import Access, Speaker
-from .access_dialog import AccessDialog
 from .backup_dialog import RestoreDialog
 from .browser import MediaBrowser, length_text
 from .captions_dialog import CaptionsDialog, mb
@@ -38,7 +37,7 @@ from .mpvwidget import MpvWidget
 from .panels import Inspector, MediaPool
 from .playqueue import PlayQueue, QueuePanel
 from .positions import Positions, norm
-from .corner import FULL, SAVER, WINDOW, CornerButton, FilmCorner
+from .corner import FULL, SAVER, SETTINGS, WINDOW, CornerButton, FilmCorner, MenuButton
 from .saver import SaverControl
 from .segments import SegmentFinder, from_chapters
 from .project import Clip, History, Timeline, fmt_timecode, frame_of, load_project, save_project
@@ -55,6 +54,7 @@ MEDIA BROWSER
   Ctrl+Shift+F / W     Favourite / watch list (also while a video plays)
   Ctrl+Shift+L         Open a web link
   Shift+S              Screen saver (anywhere; any key ends it)
+  Ctrl+,               Settings      Ctrl+U  accessibility settings
   F11                  Full screen / window (anywhere)      Esc  leave it
 
 PLAYBACK
@@ -87,6 +87,16 @@ MUSIC
   Space / K            Play / pause      Shift+N / P  next / previous song
   Ctrl+← / →           Back / forward 5 seconds      Ctrl+↑ / ↓  volume      M  mute
   T                    Now playing       Ctrl+L  lyrics      Q  queue      E  enhancements      W  mini player
+  Ctrl+Shift+A         Analyzer: spectrum, spectrogram, phase, levels
+  Ctrl+Shift+C         Compare versions (1 to 4 switch), notes (N), loops (L), blind test
+  Ctrl+Shift+X         Export as you hear it, or to a loudness target; check files for faults
+  Ctrl+Shift+R         Processors: each with its real settings, curves to drag, undo (Ctrl+Z), chains
+  Ctrl+Shift+M         Monitor section: the level in dB, calibrated; mono, the sides, one side alone
+  Ctrl+Shift+H         Shuffle on / off; right-click a shuffle button for every song, chosen albums, artists, genres, folders…
+  Ctrl+Shift+J         Surprise me: a song from anywhere on this PC, played now
+  Ctrl+Shift+D         Dim the music, and back
+  Ctrl+Shift+Y         Listening diary: a day, week, month or year; the year in review (kept on this PC only)
+  Ctrl+Shift+T         Edit tags: one song or thousands, from file names, find and replace; every change can be undone
   Ctrl+Alt+1 / 2 / 3   Library, Studio, Stage        F  full screen
   Ctrl+F               Search      F5  look for new music      Alt+←  back
   Enter                Open an album, play a song        Ctrl+Enter  play the album
@@ -127,18 +137,78 @@ EDITOR (Ctrl+E)
 """
 
 
+class _Menus:
+    """The menus, kept for ☰ (they used to make a menu bar): built with addMenu, as a menu bar's would be."""
+
+    def __init__(self, owner: QWidget):
+        self.owner, self.menus = owner, []
+
+    def addMenu(self, title: str) -> QMenu:
+        m = QMenu(title, self.owner)
+        self.menus.append(m)
+        return m
+
+
+class MenuKeys(QObject):
+    """With the menus behind ☰, the keys a menu bar answers to: Alt by itself opens them, Alt and a menu's letter opens that
+    menu (Alt+F: File), and so does F10."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.w = window
+        self.armed = False
+        QApplication.instance().installEventFilter(self)
+
+    def _here(self, o) -> bool:
+        w = self.w
+        return (isinstance(o, QWidget) and o.window() is w and w.isActiveWindow() and QApplication.activePopupWidget() is None
+                and w.tabs.btn_menu.isVisible())
+
+    def eventFilter(self, o, e):
+        t = e.type()
+        if t == QEvent.KeyPress:
+            k, mods = e.key(), e.modifiers()
+            if k == Qt.Key_Alt:
+                if not e.isAutoRepeat():     # Qt leaves Alt itself out of the modifiers of Alt's own press
+                    self.armed = mods in (Qt.NoModifier, Qt.AltModifier) and self._here(o)
+                return False
+            self.armed = False
+            if mods == Qt.AltModifier and Qt.Key_A <= k <= Qt.Key_Z and chr(k).lower() in self.w.menu_letters and self._here(o):
+                self.w.show_main_menu(True, chr(k).lower())
+                return True
+            if k == Qt.Key_F10 and mods == Qt.NoModifier and self._here(o):
+                self.w.show_main_menu(True)
+                return True
+        elif t == QEvent.KeyRelease and e.key() == Qt.Key_Alt:
+            go, self.armed = self.armed and self._here(o), False
+            if go:
+                self.w.show_main_menu(True)
+                return True
+        elif t in (QEvent.MouseButtonPress, QEvent.Wheel, QEvent.WindowDeactivate):
+            self.armed = False
+        return False
+
+
 def _natural_key(s: str):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
 
 
 class PageTabs(QTabBar):
-    """The pages; at the right end, buttons for the screen saver and full screen, and on the Music page the switch between its looks."""
+    """The pages, after ☰ (every menu); at the right end, buttons for the screen saver and full screen, and on the Music page the
+    switch between its looks. The line under the current page slides to the next one."""
+
+    LEAD = 46       # room for ☰: the style sheet leaves this much before the first tab
 
     def __init__(self):
         super().__init__()
-        self.btn_saver, self.btn_full = CornerButton(SAVER), CornerButton(FULL)
-        for b in (self.btn_saver, self.btn_full):
+        self.btn_menu = MenuButton()
+        self.btn_menu.setParent(self)
+        self.btn_settings, self.btn_saver, self.btn_full = CornerButton(SETTINGS), CornerButton(SAVER), CornerButton(FULL)
+        for b in (self.btn_settings, self.btn_saver, self.btn_full):
             b.setParent(self)
+        self._seen = -1
+        self._from = self._to = QRectF()
+        self._mark = motion.Value(self, self.update, 1.0)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -146,23 +216,87 @@ class PageTabs(QTabBar):
 
     def showEvent(self, e):
         super().showEvent(e)
+        self.updateGeometry()       # the tabs know their size only now, after the window's layout has asked
         self._place()
 
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if e.type() in (QEvent.StyleChange, QEvent.FontChange):     # the style sheet sizes the tabs: the layout asks again
+            self.updateGeometry()
+            self._place()
+
+    def event(self, e):
+        t = e.type()
+        if t in (QEvent.HoverEnter, QEvent.HoverMove) and e.position().x() < self.LEAD:     # by ☰: no tab lights up
+            away = QPointF(-1, -1)
+            return super().event(QHoverEvent(QEvent.HoverMove, away, away, away))
+        if t == QEvent.ToolTip and e.pos().x() < self.LEAD:
+            QToolTip.hideText()
+            return True
+        return super().event(e)
+
+    def mousePressEvent(self, e):
+        if e.position().x() < self.LEAD:      # beside ☰, not on the first tab
+            e.ignore()
+            return
+        super().mousePressEvent(e)
+
+    # ---- the line under the current page
+    def _line(self, i: int) -> QRectF:
+        if not 0 <= i < self.count():
+            return QRectF()
+        r = self.tabRect(i)
+        thick = 3 if theme.HIGH else 2
+        left = r.left() + (self.LEAD if i == 0 else 1)
+        return QRectF(left, r.top() + r.height() - thick, r.left() + r.width() - 1 - left, thick)
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        i = self.currentIndex()
+        if i < 0:
+            return
+        if i != self._seen:         # moved on (by a click, a key or the program): from where the line was
+            was = self._painted() if self._seen >= 0 else QRectF()
+            self._seen = i
+            self._from, self._to = was, self._line(i)
+            if was.isNull() or not self.isVisible():
+                self._mark.jump(1.0)
+            else:
+                self._mark.jump(0.0)
+                self._mark.to(1.0, motion.NORMAL, motion.MOVE)
+        elif not self._mark.moving:
+            self._from, self._to = QRectF(), self._line(i)      # the tabs may have moved meanwhile
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(theme.ACCENT))
+        r = self._painted()
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+
+    def _painted(self) -> QRectF:
+        a, b, k = self._from, self._to, self._mark.value
+        if a.isNull() or b.isNull():
+            return b
+        return QRectF(a.x() + (b.x() - a.x()) * k, b.y(), a.width() + (b.width() - a.width()) * k, b.height())
+
     def _place(self):
+        m = self.btn_menu
+        m.resize(m.sizeHint())
+        m.move((self.LEAD - m.width()) // 2, (self.height() - m.height()) // 2)
         used = self.tabRect(self.count() - 1).right() if self.count() else 0
         room = self.width() - used - 20
         s = self.switch
         if s is not None:
             s.adjustSize()
         looks = s.width() + 14 if s is not None and self.looks else 0
-        both = (self.btn_saver, self.btn_full)
-        for b in both:
+        all_ = (self.btn_settings, self.btn_saver, self.btn_full)
+        for b in all_:
             b.set_small(False)
-        words = sum(b.sizeHint().width() for b in both) + 14
-        for b in both:      # without the words if there's no room for them
+        words = sum(b.sizeHint().width() for b in all_) + 20
+        for b in all_:      # without the words if there's no room for them
             b.set_small(words + looks > room)
         x = self.width() - 8
-        for b in (self.btn_full, self.btn_saver):
+        for b in (self.btn_full, self.btn_saver, self.btn_settings):
             b.resize(b.sizeHint())
             x -= b.width()
             b.move(x, (self.height() - b.height()) // 2)
@@ -245,7 +379,7 @@ class MainWindow(QMainWindow):
         self.speaker = Speaker(self)
         self.single_keys = access.SingleKeys()
         self._watcher = access.Watcher(self.access, self)
-        self._access_dialog: AccessDialog | None = None
+        self._settings_dialog = None     # made when it's first wanted
         self.crops = CropFinder(self)
         self.segfinder = SegmentFinder(self)
         self.skipper = Skipper(self)
@@ -325,7 +459,7 @@ class MainWindow(QMainWindow):
         self.tabs.setTabToolTip(0, "All your videos (Ctrl+1)")
         self.tabs.setTabToolTip(2, "Your music (Ctrl+3)")
         self.tabs.setTabToolTip(1, "Player and editor (Ctrl+2)")
-        self.pages = QStackedWidget()
+        self.pages = motion.pages(QStackedWidget(), 14)
         self.pages.addWidget(self.browser)
         self.pages.addWidget(self.main_split)
         self._music = None                 # the Music page, as soon as it's needed
@@ -393,6 +527,7 @@ class MainWindow(QMainWindow):
         self._saver_paused: tuple | None = None  # the film that waits for the screen saver to end
         self._saver_soon = QTimer(self, singleShot=True, interval=120, timeout=self._saver_now)  # a menu or a button has gone by then
         self._build_actions()
+        self.menu_keys = MenuKeys(self)
         self._connect()
         self._restore_ui()
         self.applier.apply_general()
@@ -408,16 +543,46 @@ class MainWindow(QMainWindow):
 
         # started on its own: the media browser. Started with a file: straight to the player.
         self.show_browser()
-        for f in files or []:
+        self.open_given(files or [])
+        # the notification area: closing may keep it there (it quits by itself only when the window closes for good)
+        QApplication.setQuitOnLastWindowClosed(False)
+        self.tray = tray.Tray(self)
+        self._tray_keys()
+        QTimer.singleShot(4000, self._auto_update_check)
+
+    def open_given(self, files: list[str]):
+        """Files Lyrelight was started with, or given by a second start while it waited in the notification area"""
+        for f in files:
             if os.path.isfile(f) and f.lower().endswith(".egproj"):
                 self.open_project(f)
                 break
-        media_files = [f for f in (files or []) if sources.is_link(f) or (os.path.exists(f) and not f.lower().endswith(".egproj"))]
+        media_files = [f for f in files if sources.is_link(f) or (os.path.exists(f) and not f.lower().endswith(".egproj"))]
         if media_files:
             self._disc_movie = self.act_movie_always.isChecked()
             if self.open_any(media_files) and self.act_movie_always.isChecked():
                 QTimer.singleShot(0, self.enter_movie)
-        QTimer.singleShot(4000, self._auto_update_check)
+
+    # ================================================================ the notification area
+    def _tray_keys(self):
+        """Alt+F4 does what × does: with the window kept in the notification area, it's no longer File → Exit's"""
+        keep = self.tray.close_to_tray() and self.tray.available()
+        self.act_exit.setShortcuts([] if keep else [QKeySequence("Alt+F4")])
+
+    def _leave_for_tray(self):
+        """Before the window hides in the notification area: no full screen, movie mode, screen saver or shaded monitors left"""
+        self.saver.end(True)
+        if self.movie.active:
+            self.leave_movie()
+        self._saver_unfill()
+        if self._music_full is not None:
+            maxed, self._music_full = self._music_full, None
+            self._exit_full(maxed)
+        elif self.isFullScreen():
+            self._leave_full()
+
+    def _asks_before_closing(self) -> bool:
+        run = self.captions.running
+        return (run is not None and not run.auto) or bool(self.dirty and self.tl.clips)
 
     # ================================================================ setup
     def _act(self, text, slot, shortcut=None, checkable=False, menu: QMenu | None = None, tip=None):
@@ -437,7 +602,8 @@ class MainWindow(QMainWindow):
         return a
 
     def _build_actions(self):
-        mb = self.menuBar()
+        mb = _Menus(self)
+        self._chosen: dict[str, dict] = {"on_top": {}, "full": {}, "quality": {}, "hwdec": {}}   # menu choices, kept in step
         # ---- File
         m = mb.addMenu("&File")
         self._act("&Open video…", self.open_dialog, "Ctrl+O", menu=m)
@@ -459,7 +625,7 @@ class MainWindow(QMainWindow):
         self._act("Export source In→&Out…", self.export_source, "Ctrl+Shift+E", menu=m)
         self._act("Save &frame as PNG", self.snapshot, "Ctrl+Shift+S", menu=m)
         m.addSeparator()
-        self._act("E&xit", self.close, "Alt+F4", menu=m)
+        self.act_exit = self._act("E&xit", self.close, "Alt+F4", menu=m)   # always quits; × and Alt+F4 may keep it in the notification area
 
         # ---- Edit
         m = mb.addMenu("&Edit")
@@ -598,6 +764,7 @@ class MainWindow(QMainWindow):
         g_top = QActionGroup(self)
         for key, label in (("off", "Off"), ("playing", "While a video plays"), ("always", "Always")):
             a = om.addAction(label)
+            self._chosen["on_top"][key] = a
             a.setCheckable(True)
             a.setChecked(self.qs.value("view/on_top", "off") == key)
             a.triggered.connect(lambda _=False, k=key: self._set_on_top(k))
@@ -613,6 +780,7 @@ class MainWindow(QMainWindow):
         for key, label in ((fullscreen.BORDERLESS, "Borderless (recommended)"),
                            (fullscreen.EXCLUSIVE, "Exclusive (the monitor may go black for a moment)")):
             a = fm.addAction(label)
+            self._chosen["full"][key] = a
             a.setCheckable(True)
             a.setChecked(kind == key)
             a.triggered.connect(lambda _=False, k=key: self._set_fullscreen_kind(k))
@@ -622,6 +790,7 @@ class MainWindow(QMainWindow):
         for key, label in (("high", "High (EWA Lanczos sharp — best detail)"), ("balanced", "Balanced (Spline36)"),
                            ("fast", "Fast (bilinear — weak GPUs)")):
             a = qm.addAction(label)
+            self._chosen["quality"][key] = a
             a.setCheckable(True)
             a.setChecked(self.viewer.quality == key)
             a.triggered.connect(lambda _=False, k=key: self._set_quality(k))
@@ -632,6 +801,7 @@ class MainWindow(QMainWindow):
         for key, label in (("auto-safe", "Auto (GPU, recommended)"), ("auto-copy-safe", "Auto copy-back"),
                            ("no", "Off (software decoding)")):
             a = hm.addAction(label)
+            self._chosen["hwdec"][key] = a
             a.setCheckable(True)
             a.setChecked(cur == key)
             a.triggered.connect(lambda _=False, k=key: self._set_hwdec(k))
@@ -643,6 +813,7 @@ class MainWindow(QMainWindow):
 
         # ---- Tools / Help
         m = mb.addMenu("&Tools")
+        self._act("&Settings…", lambda: self.show_settings(), "Ctrl+,", menu=m)
         self.act_access = self._act("&Accessibility…", lambda: self.show_access(), "Ctrl+U", menu=m)
         self._act("Next part of the window", lambda: self._next_area(1), "F6")
         self._act("Previous part of the window", lambda: self._next_area(-1), "Shift+F6")
@@ -678,9 +849,19 @@ class MainWindow(QMainWindow):
         self._act("Lyrics", u(lambda p: p.toggle_lyrics()), "Ctrl+L", menu=m)
         self._act("Queue", u(lambda p: p.toggle_queue()), "Q", menu=m)
         self._act("Sound enhancements", u(lambda p: p.toggle_fx()), "E", menu=m)
+        self._act("Processors (engineer's view)", u(lambda p: p.show_processors()), "Ctrl+Shift+R", menu=m)
+        self._act("Analyzer", u(lambda p: p.show_analyzer()), "Ctrl+Shift+A", menu=m)
+        self._act("Compare and take notes", u(lambda p: p.show_compare()), "Ctrl+Shift+C", menu=m)
+        self._act("Export as you hear it…", u(lambda p: p.show_deliver()), "Ctrl+Shift+X", menu=m)
+        self._act("Monitor section", u(lambda p: p.show_monitor()), "Ctrl+Shift+M", menu=m)
+        self._act("Listening diary", u(lambda p: p.show_diary()), "Ctrl+Shift+Y", menu=m)
+        self._act("Dim the music", u(lambda p: p.player.set_dim(not p.player.dimmed)), "Ctrl+Shift+D")
+        self._act("Check files for faults…", u(lambda p: p.show_deliver(check=True)), menu=m)
+        self._act("Edit tags…", u(lambda p: p.show_tags()), "Ctrl+Shift+T", menu=m)
         self._act("Mini player for music", self._music_mini, "W", menu=m)
         self._act("Music in full screen", self._music_fullscreen, "F", menu=m)
         self._act("Shuffle", u(lambda p: p.player.set_shuffle(not p.player.queue.shuffle)), "Ctrl+Shift+H", menu=m)
+        self._act("Surprise me", u(lambda p: p.surprise()), "Ctrl+Shift+J", menu=m)
         self._act("Close what's open", self._music_escape, "Esc")
         self._act("Back", u(lambda p: p.browse.go_back()), ["Alt+Left", "Back"])
         m.addSeparator()
@@ -690,6 +871,8 @@ class MainWindow(QMainWindow):
             self._act(f"{name} look", u(lambda p, i=i: p.set_look(i)), f"Ctrl+Alt+{i + 1}")
         sound = m.addMenu("Sound")
         sound.aboutToShow.connect(lambda: (self._empty_menu(sound), self.music.fill_sound(sound)))
+        order = m.addMenu("Shuffle and radio")
+        order.aboutToShow.connect(lambda: (self._empty_menu(order), self.music.fill_order(order)))
         m.addSeparator()
         self._act("Search music", u(lambda p: p.focus_search()), "Ctrl+F", menu=m)
         self._act("Look for new music", u(lambda p: p.rescan()), "F5", menu=m)
@@ -704,17 +887,49 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         self._act("&About Lyrelight", self.show_about, menu=m)
 
+        # ☰: every menu, one under the other
+        self.main_menu = QMenu(self)
+        self.main_menu.setAccessibleName("Menu")
+        self._menus = mb.menus
+        for m in self._menus:
+            self.main_menu.addMenu(m)
+        self._menu_icons()
+        self.menu_letters = {t[t.index("&") + 1].lower() for t in (m.title() for m in self._menus) if "&" in t[:-1]}
+        self.main_menu.aboutToShow.connect(lambda: self.tabs.btn_menu.set_open(True))
+        self.main_menu.aboutToHide.connect(lambda: self.tabs.btn_menu.set_open(False))
+        self.tabs.btn_menu.clicked.connect(lambda: self.show_main_menu())
+
         # everything that works on the open video or the timeline; off while the media browser shows, so its keys
         # (letters, arrows, Space, Delete…) stay free for the list and the search box
         always = {"&Open video…", "&Import media to pool…", "&New project", "Open &project…", "&Save project", "Save project &as…",
                   "&Export timeline…", "E&xit", "&Media browser",
-                  "P&layer", "M&usic", "Screen saver &now", "&Fullscreen", "Back to the window", "Open snapshot folder", "Clear thumbnail / waveform cache", "Remove speech models…", "&Keyboard shortcuts",
+                  "P&layer", "M&usic", "Screen saver &now", "&Fullscreen", "Back to the window", "&Settings…", "Open snapshot folder", "Clear thumbnail / waveform cache", "Remove speech models…", "&Keyboard shortcuts",
                   "Forget where videos were stopped", "Continue videos where they were stopped",
                   "Play the next video automatically", "Open videos in movie mode", "Add to the &queue…",
                   "&Accessibility…", "Caption st&yle…", "Next part of the window", "Previous part of the window",
                   "Check for &updates…", "&About Lyrelight", "Make Lyrelight the &default player…",
                   "Add \"Open with Lyrelight\" to Explorer", "Remove Explorer integration"}
         self._player_actions = [a for a in self.actions() if a.text() not in always and a not in self._music_actions]
+
+    def _menu_icons(self):
+        for m, name in zip(self._menus, ("open", "edit", "play", "volume", "cc", "view", "tools", "note", "help")):
+            m.menuAction().setIcon(theme.glyph_icon(name))
+
+    def show_main_menu(self, keyboard: bool = False, letter: str = ""):
+        """☰'s menu, below the button; from the keyboard with its first menu chosen, or the menu with that letter open."""
+        m, b = self.main_menu, self.tabs.btn_menu
+        if m.isVisible():
+            m.close()
+            return
+        if not b.isVisible():
+            return
+        m.popup(b.mapToGlobal(QPoint(0, b.height() + 4)))
+        if letter:
+            QApplication.sendEvent(m, QKeyEvent(QEvent.KeyPress, Qt.Key_A + ord(letter) - ord("a"), Qt.NoModifier, letter))
+        elif keyboard:
+            first = next((a for a in m.actions() if a.isEnabled() and not a.isSeparator()), None)
+            if first is not None:
+                m.setActiveAction(first)
 
     def _connect(self):
         self.tabs.currentChanged.connect(lambda i: (self.show_browser, self.show_player, self.show_music)[i]())
@@ -752,6 +967,7 @@ class MainWindow(QMainWindow):
         mv.saverRequested.connect(self.toggle_saver)
         self.tabs.btn_saver.clicked.connect(self.toggle_saver)
         self.tabs.btn_full.clicked.connect(self.full_screen)
+        self.tabs.btn_settings.clicked.connect(lambda: self.show_settings())
         self.film_corner.saver.connect(self.toggle_saver)
         self.film_corner.full.connect(self.toggle_fullscreen)
         self.saver.woken.connect(self._saver_woken)
@@ -1007,8 +1223,7 @@ class MainWindow(QMainWindow):
         if not self.movie.active:
             whole = i == 2 and self._music is not None and self._music.immersed
             film = i == 1 and self._saver_full is None and self.isFullScreen()
-            for w in (self.menuBar(), self.statusBar()):
-                w.setVisible(not (full or film or whole))
+            self.statusBar().setVisible(not (full or film or whole))
             self.tabs.setVisible(not (film or whole))
         self.act_leave.setEnabled(i == 0 and full)
         self._say_full()
@@ -1584,7 +1799,7 @@ class MainWindow(QMainWindow):
         v = self.viewer
         playing = v.has_file and not v.paused and not v.eof
         power.keep_awake("playback", system=playing,
-                         display=playing and not self._audio_only() and not self.isMinimized())
+                         display=playing and not self._audio_only() and self.isVisible() and not self.isMinimized())
 
     def changeEvent(self, e):
         super().changeEvent(e)
@@ -2058,10 +2273,17 @@ class MainWindow(QMainWindow):
     def _set_quality(self, q: str):
         self.viewer.set_quality(q)
         self.qs.setValue("quality", q)
+        self._tick("quality", q)
 
     def _set_hwdec(self, mode: str):
         self.viewer.set_hwdec(mode)
         self.qs.setValue("hwdec", mode)
+        self._tick("hwdec", mode)
+
+    def _tick(self, menu: str, key: str):
+        """A choice made elsewhere, in the settings: the menu shows it too."""
+        for k, a in self._chosen[menu].items():
+            a.setChecked(k == key)
 
     def _toggle_click(self):
         self.viewer.click_to_pause = self.act_click.isChecked()
@@ -2117,6 +2339,7 @@ class MainWindow(QMainWindow):
         if on:
             self._exit_full(maxed)
         self.qs.setValue("fullscreen/kind", kind)
+        self._tick("full", kind)
         if on:
             self._enter_full()
 
@@ -2155,7 +2378,6 @@ class MainWindow(QMainWindow):
             return
         self._fs_restore = (self.act_editor.isChecked(), self.isMaximized())
         self._set_editor_visible(False)
-        self.menuBar().hide()
         self.tabs.hide()
         self.statusBar().hide()
         self._enter_full()
@@ -2187,7 +2409,6 @@ class MainWindow(QMainWindow):
         self._fs_timer.stop()
         self.transport.show()
         self.viewer.unsetCursor()
-        self.menuBar().show()
         self.tabs.show()
         self.statusBar().show()
         editor, maxed = self._fs_restore or (False, False)
@@ -2281,7 +2502,7 @@ class MainWindow(QMainWindow):
         self.viewer.unsetCursor()
         self.viewer.overlay.quiet = True
         self._set_editor_visible(False)
-        for w in (self.menuBar(), self.tabs, self.statusBar(), self.transport):
+        for w in (self.tabs, self.statusBar(), self.transport):
             w.hide()
         self.act_movie.setChecked(True)
         self.film_corner.want(False)
@@ -2321,7 +2542,7 @@ class MainWindow(QMainWindow):
                 self._enter_full()
             self._fs_timer.start()
         else:
-            for w in (self.menuBar(), self.tabs, self.statusBar()):
+            for w in (self.tabs, self.statusBar()):
                 w.show()
             if self.isFullScreen():
                 self._exit_full(maxed)
@@ -2525,6 +2746,9 @@ class MainWindow(QMainWindow):
             return
         self.still.reset()
         if what == "show":
+            if self.tray.in_tray:
+                self.tray.show_window()
+                return
             if self.isMinimized():
                 self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
             if self._music is not None and self._music.mini is not None and self._music.mini.isVisible():
@@ -2582,13 +2806,19 @@ class MainWindow(QMainWindow):
 
     # ================================================================ accessibility
     def show_access(self, page: str = "Seeing"):
-        d = self._access_dialog
+        """The accessibility pages are part of the settings."""
+        self.show_settings(page)
+
+    def show_settings(self, page: str = ""):
+        d = self._settings_dialog
         if d is None:
-            d = self._access_dialog = AccessDialog(self.access, self, self.scale)
+            from .settings_dialog import SettingsDialog
+            d = self._settings_dialog = SettingsDialog(self)
             d.restartRequested.connect(self._restart)
             d.testVoice.connect(lambda: self.speaker.say("Subtitles will be read like this.", "", self.access["speak_rate"],
                                                          self.access["speak_volume"]))
-        d.show_page(page)
+        if page:
+            d.show_page(page)
         d.refresh()
         d.show()
         d.raise_()
@@ -2608,7 +2838,7 @@ class MainWindow(QMainWindow):
         v, app = self.viewer, QApplication.instance()
         if (self._closing or self._updating or self._mini.active or self._slept or self.act_editor.isChecked() or self.mode != "source"
                 or app.activeModalWidget() is not None or app.activePopupWidget() is not None
-                or any(d is not None and d.isVisible() for d in (self._eq_dialog, self._access_dialog, self._update_dialog, self._default_dialog))):
+                or any(d is not None and d.isVisible() for d in (self._eq_dialog, self._settings_dialog, self._update_dialog, self._default_dialog))):
             return ""
         player = self.pages.currentIndex() == 1
         if self._music_playing() and not (player and v.has_file and not v.paused and not v.eof):
@@ -2749,6 +2979,7 @@ class MainWindow(QMainWindow):
     # ---- above the other windows
     def _set_on_top(self, kind: str):
         self.qs.setValue("view/on_top", kind)
+        self._tick("on_top", kind)
         self._apply_on_top()
 
     def _apply_on_top(self, *_):
@@ -2795,7 +3026,7 @@ class MainWindow(QMainWindow):
         args = [self.source_path] if self.source_path and not sources.is_disc(self.source_path) and self.mode == "source" and self.pages.currentIndex() == 1 else []
         if not getattr(sys, "frozen", False):
             args.insert(0, os.path.abspath(sys.argv[0]))
-        for d in (self._access_dialog, self._eq_dialog):
+        for d in (self._settings_dialog, self._eq_dialog):
             if d is not None:
                 d.close()
         if self.close():
@@ -2811,6 +3042,7 @@ class MainWindow(QMainWindow):
         if theme.set_contrast(QApplication.instance(), a.high_contrast):
             for i, name in enumerate(("library", "video")):
                 self.tabs.setTabIcon(i, theme.glyph_icon(name))
+            self._menu_icons()
             self._set_update_badge(self._update_info)
             for w in QApplication.allWidgets():
                 w.update()
@@ -4053,11 +4285,17 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, e):
         super().showEvent(e)
+        if hasattr(self, "tray"):
+            self.tray.window_shown()
         if self.pages.currentIndex() == 0:
             self.browser.take_keyboard()
         QTimer.singleShot(0, self, self._apply_on_top)
 
     def closeEvent(self, e):
+        if self.tray.keeps(e):   # × or Alt+F4, with the window kept in the notification area: everything goes on playing
+            e.ignore()
+            self.tray.hide_window()
+            return
         run = self.captions.running
         if run is not None and not run.auto and not self._updating and QMessageBox.question(
                 self, paths.APP_NAME, f"Captions for “{Path(run.path).name}” are still being made "
@@ -4069,6 +4307,8 @@ class MainWindow(QMainWindow):
             return
         self._closing = True
         self.saver.end(True)
+        if self._settings_dialog is not None:
+            self._settings_dialog.close()
         if self._music is not None:
             self._music.shutdown()
         self.lists.save()
@@ -4105,4 +4345,6 @@ class MainWindow(QMainWindow):
         self._media_tick.stop()
         self.media_keys.stop()
         self.viewer.shutdown()
+        self.tray.shutdown()
         super().closeEvent(e)
+        QTimer.singleShot(0, QApplication.quit)   # windows of its own may still be open, or this one was hidden

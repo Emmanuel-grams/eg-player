@@ -6,11 +6,12 @@ import os
 import time
 
 from PySide6.QtCore import QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QPainter
-from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
-                               QPushButton, QSizePolicy, QSlider, QSplitter, QStackedWidget, QStyle, QStyledItemDelegate, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter
+from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
+                               QPushButton, QScrollArea, QSizePolicy, QSlider, QSplitter, QStackedWidget, QStyle, QStyledItemDelegate, QToolButton,
+                               QVBoxLayout, QWidget)
 
-from .. import theme
+from .. import motion, theme
 from . import db
 from .covers import drawn
 from .details import DetailsPanel
@@ -19,15 +20,22 @@ from .side import Side, kids_of, tree_of
 from .shots import NAMES as SHOTS
 from .stage import StageMap, StageScene
 from .stagefx import FxLayer, slide
-from .ui import (SELECT, SELECT_TEXT, CoverView, Elided, Meters, MusicBar, PathView, ScanBar, Welcome, button, clock, context_menu, count, elide, font, long_time)
-from .views import AlbumGrid, SongTable, TrackList, describe
+from .ui import (SELECT, SELECT_TEXT, CoverView, Elided, MusicBar, PathView, ScanBar, Welcome, button, clock, context_menu, count, elide, font, long_time)
+from .views import AlbumGrid, SongTable, TrackList, copies_word, describe
 
+BY_TEXT = {"genre": "By genre", "folder": "By folder", "energy": "Calm to lively"}
+ENERGY_BANDS = ((.3, "Calm"), (.45, "Gentle"), (.6, "Steady"), (.75, "Lively"), (9.0, "Very lively"))
 ORDERS = (("added", "Added lately"), ("title", "Title"), ("artist", "Artist"), ("year", "Year"), ("played", "Played lately"), ("random", "Random"))
 CHIPS = (("lossless", "Lossless"), ("hires", "Hi-res"), ("favourite", "Favourites"), ("rating at least 4", "Four stars"), ("unplayed", "Never played"), ("lyrics", "With lyrics"))
-SECTIONS = (("albums", "Albums"), ("artists", "Artists"), ("songs", "Songs"), ("genres", "Genres"), ("composers", "Composers"), ("folders", "Folders"))
+SECTIONS = (("albums", "Albums"), ("artists", "Artists"), ("songs", "Songs"), ("genres", "Genres"), ("composers", "Composers"), ("works", "Works"),
+            ("people", "People"), ("folders", "Folders"))
+GROUPS = {"artists": "artist", "genres": "genre", "composers": "composer", "works": "work", "people": "person", "folders": "folder"}   # a list, and one of it
 SOUNDS = ("sounds", "Sounds")
-WITH_SOUNDS = ("sounds", "folder", "favourites")     # elsewhere, short sounds found on the PC aren't among the songs
-BY_ITSELF = (("recent", "Added lately"), ("unplayed", "Never played"), ("often", "Played often"), ("favourites", "Favourites"))
+WITH_SOUNDS = ("sounds", "folder", "favourites", "held")     # elsewhere, short sounds found on the PC aren't among the songs
+BY_ITSELF = (("recent", "Added lately"), ("unplayed", "Never played"), ("often", "Played often"), ("favourites", "Liked songs"), ("duplicates", "Duplicates"),
+             ("missing", "Albums missing songs"), ("held", "Played only when chosen"))
+SEP = db.SEP
+WORDS = (("both", "Songs and albums"), ("songs", "Songs"), ("albums", "Albums"))   # what Studio's search finds
 STUDIO_COLUMNS = ["track", "title", "artist", "album", "time", "format", "lufs", "bpm", "key", "rating", "fav"]
 LIBRARY_COLUMNS = ["track", "title", "artist", "album", "time", "year", "rating", "fav"]
 
@@ -111,11 +119,14 @@ class Browse(QObject):
             return next((n for i, n, _ in self.lib.playlists() if i == self.value), "Playlist")
         if self.kind == "folder":
             return str(self.value).rstrip("\\").rpartition("\\")[2] or str(self.value)
+        if self.kind == "work":
+            return str(self.value).partition(SEP)[0]
         return str(self.value) if self.value and self.kind not in ("album",) else {**dict(SECTIONS), **dict(BY_ITSELF), **dict([SOUNDS])}.get(self.kind, "Albums")
 
-    def where(self, songs: bool = True, album: bool = True, text: bool = True) -> tuple[str, list, str]:
+    def where(self, songs: bool = True, album: bool = True, text: bool = True, words: str = "songs") -> tuple[str, list, str]:
         """(SQL, values, what's wrong with the text). Words that don't make a filter are searched for, only in the folder, album or
-        section that's chosen. songs: False for albums, which never have short sounds in them. album: whether an open one counts."""
+        section that's chosen. songs: False for albums, which never have short sounds in them. album: whether an open one counts.
+        words: what a plain word finds (db.word_clause): Studio's search finds albums by their names too."""
         parts, args, wrong = [], [], ""
         v = self.value
         rule = next((r for i, _, r in self.lib.playlists() if i == v), "") if self.kind == "playlist" else ""
@@ -132,12 +143,25 @@ class Browse(QObject):
         elif self.kind == "composer":
             parts.append("s.composer = ? COLLATE NOCASE")
             args.append(str(v))
+        elif self.kind == "work":
+            work, _, composer = str(v).partition(SEP)
+            parts.append("s.work = ? COLLATE NOCASE AND s.composer = ? COLLATE NOCASE")
+            args += [work, composer]
+        elif self.kind == "person":     # whatever they did: played, wrote, sang, conducted, produced
+            parts.append("(EXISTS (SELECT 1 FROM credits c WHERE c.song_id = s.id AND c.key = ?) OR EXISTS (SELECT 1 FROM song_artists x WHERE x.song_id = s.id AND x.key = ?))")
+            args += [db.fold(str(v))] * 2
+        elif self.kind == "duplicates":
+            parts.append(db.DUPLICATES)
+        elif self.kind == "missing":
+            parts.append(db.MISSING)
         elif self.kind == "folder":
-            f = str(v).rstrip("\\")
-            parts.append("(s.folder = ? COLLATE NOCASE OR s.folder LIKE ? ESCAPE '|')")  # with what's in it
-            args += [str(v), f.replace("%", "|%").replace("_", "|_") + "\\%"]
+            w, a = self.lib.folder_where(str(v))  # with what's in it, and the alike folders beside it that it stands for
+            parts.append(w)
+            args += a
         elif self.kind == "favourites":
             parts.append("s.fav = 1")
+        elif self.kind == "held":
+            parts.append(db.IS_HELD)
         elif self.kind == "unplayed":
             parts.append("s.plays = 0")
         elif self.kind == "often":
@@ -158,18 +182,19 @@ class Browse(QObject):
             if not songs:
                 text = False
             else:
-                parts.append("s.album_id = ?")
-                args.append(self.in_album)
+                w, a = db.album_where(self.in_album)
+                parts.append(w)
+                args += a
         for c in sorted(self.chips) if text else ():
             sql, a = db.compile_filter(c)
             parts.append(f"({sql})")
             args += a
         if text and self.text.strip():
             try:
-                sql, a = db.compile_filter(self.text)
+                sql, a = db.compile_filter(self.text, words)
             except db.FilterError as e:
                 wrong = str(e)
-                sql, a = db.Library._words(self.text, "s.search")
+                sql, a = db.plain_words(self.text, words)
             if sql:
                 parts.append(f"({sql})")
                 args += a
@@ -180,7 +205,11 @@ class Browse(QObject):
             return db.ORDERS["added"]
         if self.kind == "often":
             return db.ORDERS["plays"]
-        if self.kind in ("artist", "composer", "folder", "favourites"):
+        if self.kind == "work":
+            return db.WORK_ORDER
+        if self.kind == "duplicates":
+            return "s.artist_key, s.title_key, s.lossless DESC, s.bitrate DESC, s.path"
+        if self.kind in ("artist", "composer", "folder", "favourites", "person"):
             return "s.folder COLLATE NOCASE, s.disc, s.track, s.title_key" if self.kind == "folder" else db.ORDERS["artist"]
         if self.kind == "playlist":
             rule = next((r for i, _, r in self.lib.playlists() if i == self.value), "")
@@ -189,9 +218,11 @@ class Browse(QObject):
             return "s.folder COLLATE NOCASE, s.title_key"
         return db.ORDERS["artist"] if self.kind != "songs" else db.ORDERS["title"]
 
-    def fill(self, model):
-        """Puts the songs into a table."""
-        where, args, _ = self.where()
+    def fill(self, model, words: str = "songs"):
+        """Puts the songs into a table. A 1:1 copy of a song is shown once, the others under it (db.Library.one_each), but not
+        among the duplicates, and not in a playlist made by hand, whose places are its own."""
+        where, args, _ = self.where(words=words)
+        model.fold = self.kind != "duplicates"
         if self.kind == "playlist":
             rule = next((r for i, _, r in self.lib.playlists() if i == self.value), "")
             if not rule:
@@ -199,6 +230,7 @@ class Browse(QObject):
                 if self.text.strip() or self.chips:
                     ok = set(self.lib.ids(where, args))
                     ids = [i for i in ids if i in ok]
+                model.fold = False
                 model.load_ids(ids)
                 return
             limit = db.rule_text(rule)[2]
@@ -320,6 +352,8 @@ class AlbumPanel(QFrame):
         self.title = Elided("", 19, QFont.DemiBold)
         self.info = Elided("", 13, QFont.Normal, theme.TEXT_DIM)
         self.more = Elided("", 13, QFont.Normal, theme.TEXT_DIM)
+        self.gone = Elided("", 13, QFont.Normal, "#ffb547")
+        self.gone.hide()
         self.play = QPushButton("Play")
         self.play.setProperty("accent", True)
         self.play.setFixedHeight(36)
@@ -336,6 +370,7 @@ class AlbumPanel(QFrame):
         left.addWidget(self.title)
         left.addWidget(self.info)
         left.addWidget(self.more)
+        left.addWidget(self.gone)
         left.addSpacing(8)
         b = QHBoxLayout()
         b.setSpacing(6)
@@ -348,6 +383,7 @@ class AlbumPanel(QFrame):
         left.setContentsMargins(0, 0, 0, 0)
         self.leftw.setLayout(left)
         self.tracks = TrackList(page, 2)
+        self.tracks.grew = self._grew
         self.lay = QHBoxLayout(self)
         self.lay.setContentsMargins(18, 14, 14, 12)
         self.lay.setSpacing(22)
@@ -361,13 +397,36 @@ class AlbumPanel(QFrame):
         self.title.setText(album[1])
         self.info.setText(describe(album))
         f = {r.format for r in rows}
-        self.more.setText(", ".join(x for x in (f"{len(rows)} of {count(of, 'song')}" if of else count(len(rows), "song"), long_time(sum(r.duration or 0 for r in rows)), next(iter(f)) if len(f) == 1 else "") if x))
+        lib = self.page.lib
+        once = lib.one_each_rows(rows)                     # a song here twice 1:1 counts once, as it's listed
+        extra = len(rows) - len(once)
+        if of:
+            of = len(lib.one_each_rows(lib.album_songs(album[0])))
+        self.more.setText(", ".join(x for x in (f"{len(once)} of {count(of, 'song')}" if of else count(len(once), "song"),
+                                                  copies_word(extra) if extra else "", long_time(sum(r.duration or 0 for r in once)),
+                                                  next(iter(f)) if len(f) == 1 else "") if x))
+        gone = self.page.lib.missing(album[0]) if album[0] and album[0] > 0 else []
+        discs = len({d for _, d, _ in gone}) > 1 or any(d > 1 for _, d, _ in gone)
+        text = "; ".join(" ".join(x for x in (name, f"disc {d}:" if discs else "", ", ".join(map(str, ns[:12])) + ("…" if len(ns) > 12 else "")) if x)
+                         for name, d, ns in gone)
+        self.gone.setText(f"Missing: {text}" if gone else "")
+        self.gone.setToolTip("Not in the library, as the songs' numbers tell" if gone else "")
+        self.gone.setVisible(bool(gone))
         self.tracks.set(rows)
+
+    def _grew(self):
+        """Copies opened or closed in the list: the grid makes room"""
+        v = self.parentWidget()
+        grid = v.parentWidget() if v is not None else None
+        if grid is not None and hasattr(grid, "_geometry"):
+            grid._geometry()
+            grid.viewport().update()
 
     def heightForWidth(self, w: int) -> int:
         tw = max(120, w - 240 - 18 - 14 - 22)
-        n = max(1, min(self.tracks.most, tw // 250, (len(self.rows) + 2) // 3))
-        return max(150, (len(self.rows) + n - 1) // n * self.tracks.rh) + 28
+        shown = len(self.tracks.rows)       # copies of one song are one line, until they're opened
+        n = max(1, min(self.tracks.most, tw // 250, (shown + 2) // 3))
+        return max(150, (shown + n - 1) // n * self.tracks.rh) + 28
 
 
 class MiniQueue(QListWidget):
@@ -629,7 +688,7 @@ class LibraryLook(QWidget):
         self.none.setFont(font(14))
         self.none.setProperty("dim", True)
         self.welcome = Welcome(page)
-        self.stack = QStackedWidget()
+        self.stack = motion.pages(QStackedWidget(), 8)
         for w in (self.grid, self.table, self.groups, self.none, self.welcome):
             self.stack.addWidget(w)
         self.scanbar = ScanBar(page)
@@ -670,17 +729,22 @@ class LibraryLook(QWidget):
     def fill_side(self):
         lib = self.page.lib
         s, a, _ = lib.counts()
-        rows = [((k, ""), t, a if k == "albums" else s if k == "songs" else "", "") for k, t in SECTIONS if k != "folders"]
+        has = {"works": "SELECT EXISTS(SELECT 1 FROM songs WHERE work <> '' AND sound = 0)", "people": "SELECT EXISTS(SELECT 1 FROM credits)"}
+        tips = {"works": "Classical music: each work, by its composer, with its movements in order",
+                "people": "Everyone the songs name: who played, sang, wrote, conducted, produced"}
+        rows = [((k, ""), t, a if k == "albums" else s if k == "songs" else "", tips.get(k, "")) for k, t in SECTIONS
+                if k != "folders" and (k not in has or self.b.kind == k or lib.db.execute(has[k]).fetchone()[0])]
         n = lib.sounds()
         if n or self.b.kind == "sounds":
-            rows.append(((SOUNDS[0], ""), SOUNDS[1], n, "Found on this PC, without an album: what's shorter than 30 seconds, or belongs to a program or game and names no artist.\nThose in folders you add yourself are among the songs."))
+            rows.append(((SOUNDS[0], ""), SOUNDS[1], n, "Found on this PC, without an album: what belongs to a program or game and names no artist.\nThose in folders you add yourself are among the songs. " + db.short_rule(lib.least)))
         self.pc.setText("Rescan this PC" if self.page.whole_pc else "Scan this PC")
         lists = [(("playlist", pid), name, "", "Fills itself: " + db.rule_text(rule)[0] if rule else "") for pid, name, rule in lib.playlists()]
-        self.side.fill([("", rows), ("BY THEMSELVES", [((k, ""), t, "", "") for k, t in BY_ITSELF]), ("PLAYLISTS", lists)], lib.folders())
+        by = [((k, ""), t, "", "") for k, t in BY_ITSELF if k != "held" or self.b.kind == "held" or lib.held()]
+        self.side.fill([("", rows), ("BY THEMSELVES", by), ("PLAYLISTS", lists)], lib.folders())
 
     def _mark(self):
         k = self.b.kind
-        self.side.mark((k, self.b.value), ({"artist": "artists", "genre": "genres", "composer": "composers"}.get(k, k), ""))
+        self.side.mark((k, self.b.value), ({v: g for g, v in GROUPS.items()}.get(k, k), ""))
 
     def _on_side(self, kind, value):
         QTimer.singleShot(0, self, lambda: self.b.go(kind, value))  # not now: the tree is still busy with this
@@ -728,9 +792,10 @@ class LibraryLook(QWidget):
         self.backb.setVisible(bool(b.back))
         where, args, wrong = b.where()
         self.wrong.setText(f"{wrong}: searched as words" if wrong else "")
-        group = b.kind in ("artists", "genres", "composers", "folders")
-        both = b.kind in ("artist", "genre", "composer", "folder")
-        songs = b.kind in ("songs", "playlist", "recent", "unplayed", "often", "favourites", "sounds") or both and (not b.folder_albums if b.kind == "folder" else b.songs)
+        group = b.kind in GROUPS
+        both = b.kind in ("artist", "genre", "composer", "folder", "person")
+        songs = (b.kind in ("songs", "playlist", "recent", "unplayed", "often", "favourites", "sounds", "work", "duplicates", "held")
+                 or both and (not b.folder_albums if b.kind == "folder" else b.songs))
         self.kind.setVisible(both)
         self.kind.setText("Albums" if b.kind == "folder" else "Songs")
         self.kind.setToolTip("Show the albums instead of the songs" if b.kind == "folder" else "Show the songs instead of the albums")
@@ -744,14 +809,22 @@ class LibraryLook(QWidget):
             b.fill(self.table.m)
             self.table.unsorted()
             self.stack.setCurrentWidget(self.table if self.table.m.ids else self.none)
-            self.n.setText(count(len(self.table.m.ids), "sound" if b.kind == "sounds" else "song"))
-            self.none.setText("Nothing here." if not (b.text or b.chips) else "Nothing found.")
+            self.n.setText(count(len(self.table.m.ids), "sound" if b.kind == "sounds" else "song") + self._more())
+            self.none.setText("Nothing found." if b.text or b.chips else {"duplicates": "No song is here twice.",
+                                                                          "held": "Every song can play by itself. Right-click one and choose "
+                                                                                  "Never play by itself to keep it for when you choose it.",
+                                                                          "favourites": "No liked songs yet. The heart beside a song likes it."}
+                              .get(b.kind, "Nothing here."))
         else:
             items = lib.albums("", b.order, *b.where(False)[:2])
+            if b.kind == "albums":
+                liked = lib.liked(*b.where(False)[:2], b.text)
+                if liked is not None:
+                    items = [liked] + list(items)
             self.grid.set_items(items, keep=what not in ("place",))
             self.stack.setCurrentWidget(self.grid if items else self.none)
-            self.none.setText("Nothing found.")
-            self.n.setText(count(len(items), "album"))
+            self.none.setText("Nothing found." if b.text or b.chips else {"missing": "No album is missing a song, as far as their numbers tell."}.get(b.kind, "Nothing found."))
+            self.n.setText(count(len(items), "album") + self._more())
             if b.album:
                 if not self.grid.open_id(b.album):
                     pass
@@ -760,23 +833,40 @@ class LibraryLook(QWidget):
         self.shuffle.setEnabled(not group)
         self.sizes.setVisible(self.stack.currentWidget() is self.grid and self.width() >= 980)
 
+    def _more(self) -> str:
+        """What someone did, after the number of their songs"""
+        b = self.b
+        if b.kind != "person":
+            return ""
+        roles = self.page.lib.roles(str(b.value))
+        return "  ·  " + ", ".join(f"{db.role_name(r)} {n}" for r, n in roles[:6]) if roles else ""
+
     def _fill_groups(self, where, args):
         b, lib = self.b, self.page.lib
         q = db.fold(b.text)
+        heads = b.kind == "works"
         rows = {"artists": lambda: [(n, s, n) for n, s, _, _ in lib.artists(b.text)], "genres": lambda: [(n, c, n) for n, c in lib.genres() if all(w in db.fold(n) for w in q.split())],
                 "composers": lambda: [(n, c, n) for n, c in lib.composers() if all(w in db.fold(n) for w in q.split())],
+                "works": lambda: [(w, n, db.work_value(w, c), c) for w, c, n, _r in lib.works(b.text)],
+                "people": lambda: [(f"{n}  —  {', '.join(db.role_name(r) for r in (roles or '').split(','))}", c, n) for n, c, roles in lib.people(b.text)],
                 "folders": lambda: [(n, c, n) for n, c in lib.folders() if all(w in db.fold(n) for w in q.split())]}[b.kind]()
         self.groups.setUpdatesEnabled(False)
         self.groups.clear()
-        for name, n, data in rows[:20000]:
+        last = None
+        for row in rows[:20000]:
+            name, n, data = row[:3]
+            if heads and row[3] != last:      # works under their composer
+                last = row[3]
+                self.groups.add((last or "Composer not named").upper(), head=True)
             self.groups.add(name, n, data).setToolTip(name)
         self.groups.setUpdatesEnabled(True)
         self.stack.setCurrentWidget(self.groups if rows else self.none)
-        self.none.setText("Nothing found.")
+        self.none.setText("Nothing found." if b.text else {"works": "No song names its work. The tag editor can (Ctrl+Shift+T).",
+                                                          "people": "No song names who played, wrote or produced it."}.get(b.kind, "Nothing found."))
         self.n.setText(f"{len(rows):,}")
 
     def _on_group(self, it):
-        kind = {"artists": "artist", "genres": "genre", "composers": "composer", "folders": "folder"}.get(self.b.kind)
+        kind = GROUPS.get(self.b.kind)
         d = it.data(Qt.UserRole) if it is not None else None
         if kind and d:
             def go():
@@ -798,7 +888,7 @@ class LibraryLook(QWidget):
             rows = self.page.lib.album_songs(a)
             if self.b.in_album == a:
                 where, args, _ = self.b.where()
-                self.panel.set(x, self.page.lib.songs(where, args, "s.disc, s.track, s.path, s.sub"), len(rows))
+                self.panel.set(x, self.page.lib.songs(where, args, db.IN_ALBUM), len(rows))
             else:
                 self.panel.set(x, rows)
             self.grid._geometry()
@@ -815,9 +905,83 @@ class LibraryLook(QWidget):
         ids = self.table.m.ids if self.stack.currentWidget() is self.table else self.page.lib.ids(where, args)
         self.page.shuffle_ids(ids, self.b.title())
 
+    def show_song(self, r) -> bool:
+        """The song chosen where it's shown: in its album, opened in the grid, or in the list of songs"""
+        if self.stack.currentWidget() is self.table:
+            return self.table.show_id(r.id)
+        if self.grid.opened >= 0 and self.panel.isVisible():
+            k = self.panel.tracks.mark(r.id)
+            if k >= 0:
+                self.panel.tracks.setFocus(Qt.OtherFocusReason)
+                return True
+        return False
+
 
 # ---------------------------------------------------------------------- Studio
-def panel(title: str, *inside, right: QWidget | None = None, stretch: bool = True) -> QFrame:
+class FoldHead(QAbstractButton):
+    """A panel's head that opens and closes it: a chevron and the name, and while it's closed a few words of what's in it."""
+
+    def __init__(self, title: str, summary=None):
+        super().__init__()
+        self.setText(title)
+        self.setCheckable(True)
+        self.summary = summary          # () -> str, shown at the right while it's closed
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAttribute(Qt.WA_Hover)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.toggled.connect(self._said)
+        self._said(False)
+
+    def _said(self, on: bool):
+        self.setAccessibleName(f"{self.text()}, {'shown' if on else 'hidden'}")
+        self.setToolTip(f"Hide {self.text()[:1].lower()}{self.text()[1:]}" if on else f"Show {self.text()[:1].lower()}{self.text()[1:]}")
+
+    def sizeHint(self):
+        return QSize(160, 30)
+
+    def minimumSizeHint(self):
+        return QSize(90, 30)
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        r = QRectF(self.rect())
+        hot = self.underMouse() or self.isDown()
+        if hot:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(theme.PANEL_2))
+            p.drawRoundedRect(r.adjusted(2, 2, -2, -2), 4, 4)
+        if self.hasFocus():
+            p.setPen(QColor(theme.ACCENT))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(r.adjusted(1.5, 1.5, -1.5, -1.5), 4, 4)
+        on = self.isChecked()
+        p.setPen(QColor(theme.TEXT_DIM))
+        if theme.icon_families():
+            p.setFont(theme.icon_font(10))
+            p.drawText(QRectF(8, 0, 16, r.height()), Qt.AlignCenter, theme.ICONS["down" if on else "right"])
+        else:
+            p.setFont(font(11))
+            p.drawText(QRectF(8, 0, 16, r.height()), Qt.AlignCenter, "▾" if on else "▸")
+        f = font(12, QFont.DemiBold)
+        p.setFont(f)
+        p.setPen(QColor(theme.TEXT if hot else theme.TEXT_DIM))
+        tw = min(QFontMetricsF(f).horizontalAdvance(self.text()), r.width() - 38)
+        p.drawText(QRectF(28, 0, r.width() - 36, r.height()), Qt.AlignLeft | Qt.AlignVCenter, elide(self.text(), f, r.width() - 36))
+        words = self.summary() if not on and self.summary is not None else ""
+        if words:
+            sf = font(11.5)
+            p.setFont(sf)
+            p.setPen(QColor(theme.TEXT_DIM))
+            x = 28 + tw + 14
+            if r.width() - x - 10 > 30:
+                p.drawText(QRectF(x, 0, r.width() - x - 10, r.height()), Qt.AlignRight | Qt.AlignVCenter, elide(words, sf, r.width() - x - 10))
+
+
+def panel(title: str, *inside, right: QWidget | None = None, stretch: bool = True, fold: dict | None = None) -> QFrame:
+    """A panel with its name at the top. fold: it opens and closes by its head; {"qs", "key": where it's kept, "open": at first,
+    "summary": () -> words shown while it's closed, "changed": (on) -> None}"""
     f = QFrame()
     f.setObjectName("studioPanel")
     f.setStyleSheet(f"QFrame#studioPanel {{ background: {theme.PANEL}; border: 1px solid {theme.BORDER}; border-radius: 4px; }}")
@@ -825,12 +989,17 @@ def panel(title: str, *inside, right: QWidget | None = None, stretch: bool = Tru
     l.setContentsMargins(0, 0, 0, 0)
     l.setSpacing(0)
     h = QHBoxLayout()
-    h.setContentsMargins(12, 6, 8, 6)
-    t = QLabel(title)
-    t.setFont(font(12, QFont.DemiBold))
-    t.setProperty("dim", True)
-    h.addWidget(t)
-    h.addStretch(1)
+    if fold is not None:
+        h.setContentsMargins(0, 0, 6 if right is not None else 0, 0)
+        t = FoldHead(title, fold.get("summary"))
+        h.addWidget(t, 1)
+    else:
+        h.setContentsMargins(12, 6, 8, 6)
+        t = QLabel(title)
+        t.setFont(font(12, QFont.DemiBold))
+        t.setProperty("dim", True)
+        h.addWidget(t)
+        h.addStretch(1)
     if right is not None:
         h.addWidget(right)
     l.addLayout(h)
@@ -841,6 +1010,22 @@ def panel(title: str, *inside, right: QWidget | None = None, stretch: bool = Tru
     for w in inside:
         l.addWidget(w, 1 if stretch else 0)
     f.head = t
+    if fold is not None:
+        qs, key = fold["qs"], fold["key"]
+        body = [line, *inside]
+
+        def show(on: bool, keep: bool = True):
+            for w in body:
+                w.setVisible(on)
+            f.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred if on and stretch else QSizePolicy.Maximum)
+            if keep:
+                qs.setValue(key, bool(on))
+            if fold.get("changed") is not None:
+                fold["changed"](on)
+        on = bool(qs.value(key, bool(fold.get("open", False)), type=bool))
+        t.setChecked(on)
+        show(on, False)
+        t.toggled.connect(show)
     return f
 
 
@@ -894,7 +1079,18 @@ class StudioLook(QWidget):
         self.place.setToolTip("Only this is shown and searched. Click for all music.")
         self.place.setMaximumWidth(260)
         self.place.clicked.connect(lambda: self.b.go("albums"))
+        # what a plain word finds: a song by its own name, or by its album's too, or albums only (their songs are shown)
+        self.words_box = QComboBox()
+        for k, t in WORDS:
+            self.words_box.addItem(t, k)
+        self.words_box.setAccessibleName("Search in")
+        self.words_box.setToolTip("What a word you type finds: songs by their own names, by their album's too, or albums only, "
+                                  "with all of their songs")
+        w = str(page.qs.value("music/studio_words", "both"))
+        self.words_box.setCurrentIndex(max(0, self.words_box.findData(w)))
+        self.words_box.activated.connect(self._on_words)
         bl.addWidget(self.place)
+        bl.addWidget(self.words_box)
         bl.addWidget(self.filter, 1)
         for w in (self.wrong, self.n, helpb, save, cols):
             bl.addWidget(w)
@@ -905,7 +1101,7 @@ class StudioLook(QWidget):
         ll.setSpacing(0)
         ll.addWidget(bar)
         self.welcome = Welcome(page)
-        self.body = QStackedWidget()
+        self.body = motion.pages(QStackedWidget(), 8)
         self.body.addWidget(self.table)
         self.body.addWidget(self.welcome)
         self.scanbar = ScanBar(page)
@@ -919,7 +1115,8 @@ class StudioLook(QWidget):
         v.setCollapsible(1, False)
         # ---- the right side
         self.path = PathView(page.player)
-        self.meters = Meters(page.player)
+        from .loudness import LoudnessPanel
+        self.meters = LoudnessPanel(page)
         self.nexts = MiniQueue(page)
         pw = QWidget()
         pl = QVBoxLayout(pw)
@@ -928,53 +1125,72 @@ class StudioLook(QWidget):
         mw = QWidget()
         mm = QVBoxLayout(mw)
         mm.setContentsMargins(12, 8, 12, 6)
-        mm.addWidget(self.meters)
-        dbl = QLabel("dB")
-        dbl.setProperty("dim", True)
         side = QWidget()
         sl = QVBoxLayout(side)
         sl.setContentsMargins(10, 10, 10, 10)
         sl.setSpacing(10)
-        p1 = panel("Signal path", pw, stretch=False)
-        p2 = panel("Levels", mw, right=dbl, stretch=False)
+        p1 = panel("Signal path", pw, stretch=False, fold={"qs": page.qs, "key": "music/open_path", "summary": lambda: page.player.signal_word()[0]})
+        for s in (page.player.songChanged, page.player.stateChanged):
+            s.connect(p1.head.update)
+        page.player.settingsChanged.connect(lambda _k: p1.head.update())
+        self.p1 = p1
+        tools = QWidget()                # a row of their own: in the panel's head they didn't fit
+        tl = QGridLayout(tools)
+        tl.setContentsMargins(0, 0, 0, 4)
+        tl.setSpacing(4)
+        for text, tip, slot in (("Analyzer", "Spectrum, spectrogram, phase and levels, in a window of its own (Ctrl+Shift+A)", page.show_analyzer),
+                                ("Compare", "Versions side by side, switched in an instant, the waveform down to the sample, notes, a blind test (Ctrl+Shift+C)",
+                                 lambda: page.show_compare()),
+                                ("Deliver", "Export as you hear it or to a loudness target, and check files for faults (Ctrl+Shift+X)", lambda: page.show_deliver()),
+                                ("Processors", "Every processor with its real settings, curves to drag, undo and chains (Ctrl+Shift+R)", lambda: page.show_processors()),
+                                ("Monitor", "The level in dB, calibrated; dim; mono, the sides, one side alone; what the sound's path did (Ctrl+Shift+M)",
+                                 lambda: page.show_monitor())):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.setAutoDefault(False)
+            b.setStyleSheet("QPushButton { padding: 2px 6px; }")
+            b.setMinimumWidth(0)
+            b.clicked.connect(slot)
+            tl.addWidget(b, tl.count() // 3, tl.count() % 3)
+        mm.addWidget(tools)
+        mm.addWidget(self.meters)
+        p2 = panel("Loudness and levels", mw, stretch=False)
         for p in (p1, p2):
             p.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         self.details = DetailsPanel(page)
-        self.pick = QComboBox()
-        self.pick.setAccessibleName("What's shown")
-        for k, t in (("details", "About the file"), ("next", "Up next")):
-            self.pick.addItem(t, k)
-        self.low = QStackedWidget()
-        self.low.addWidget(self.details)
-        self.low.addWidget(self.nexts)
-        self.pick.setCurrentIndex(1 if page.qs.value("music/studio_low", "details") == "next" else 0)
-        self.pick.activated.connect(self._on_pick)
-        self.low.setCurrentIndex(self.pick.currentIndex())
+        self.details.setMinimumHeight(260)
         sl.addWidget(p1)
         sl.addWidget(p2)
-        self.p3 = panel("", self.low, right=self.pick)
+        # About the file: a button of its own, closed at first; open, it shares the height with what comes next
+        self.about_panel = panel("About the file", self.details,
+                                 fold={"qs": page.qs, "key": "music/open_about", "changed": self._about_open,
+                                       "summary": lambda: os.path.basename(page.player.now().path) if page.player.now() is not None else ""})
+        page.player.songChanged.connect(self.about_panel.head.update)
+        sl.addWidget(self.about_panel)
+        self.p3 = panel("Up next", self.nexts)
         sl.addWidget(self.p3, 1)
-        self.about = QWidget()        # on a wide window, a column of its own
-        self.about_panel = panel("About the file")
-        al = QVBoxLayout(self.about)
-        al.setContentsMargins(0, 10, 10, 10)
-        al.addWidget(self.about_panel)
-        self.about.setMinimumWidth(270)
-        self.about.setMaximumWidth(720)
-        self.about.hide()
-        self._apart = False
-        side.setMinimumWidth(250)
-        side.setMaximumWidth(720)
-        self.side = side
+        self._sl = sl
+        self._about_open(self.about_panel.head.isChecked())
+        # The column scrolls when the window is low: what it holds (the signal path, the meters, the file) never makes the window
+        # taller than the screen, where the bar with the play button and the time line would go out of sight.
+        area = QScrollArea()
+        area.setObjectName("studioSide")
+        area.setWidget(side)
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.NoFrame)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        area.setFocusPolicy(Qt.NoFocus)
+        area.setStyleSheet("QScrollArea#studioSide, QScrollArea#studioSide > QWidget > QWidget { background: transparent; }")
+        area.setMinimumWidth(250)
+        area.setMaximumWidth(720)
+        self.side = area
         h = QSplitter(Qt.Horizontal)
         h.setHandleWidth(1)
         h.addWidget(v)
-        h.addWidget(side)
-        h.addWidget(self.about)
-        h.setSizes([1000, 340, 380])
+        h.addWidget(area)
+        h.setSizes([1000, 340])
         h.setStretchFactor(0, 1)
         h.setStretchFactor(1, 0)
-        h.setStretchFactor(2, 0)
         h.setCollapsible(0, False)
         self.bar = MusicBar(page, "studio")
         o = QVBoxLayout(self)
@@ -985,28 +1201,30 @@ class StudioLook(QWidget):
         self.b.changed.connect(self._changed)
         self._stale = True
 
-    def _on_pick(self, i):
-        self.low.setCurrentIndex(i)
-        self.page.qs.setValue("music/studio_low", self.pick.itemData(i))
+    def words(self) -> str:
+        return str(self.words_box.currentData() or "both")
 
-    def _arrange(self, apart: bool):
-        if apart != self._apart:
-            self._apart = apart
-            if apart:
-                self.low.removeWidget(self.details)
-                self.about_panel.layout().addWidget(self.details, 1)
-            else:
-                self.about_panel.layout().removeWidget(self.details)
-                self.low.insertWidget(0, self.details)
-            self.details.show()
-            self.p3.head.setText("Up next" if apart else "")
-            self.pick.setVisible(not apart)
-            self.low.setCurrentIndex(0 if apart else self.pick.currentIndex())
-            self.about.setVisible(apart)
+    def _on_words(self, _i):
+        self.page.qs.setValue("music/studio_words", self.words())
+        if self.b.text.strip():
+            self.refresh("text")
+
+    def show_song(self, r) -> bool:
+        """The song chosen in the table, its album picked in the columns (page.go did that)"""
+        if self.isVisible() and self._stale:
+            self.refresh("place")
+        ok = self.table.show_id(r.id)
+        if ok:
+            self.table.setFocus(Qt.OtherFocusReason)
+        return ok
+
+    def _about_open(self, on: bool):
+        sl = getattr(self, "_sl", None)
+        if sl is not None:
+            sl.setStretchFactor(self.about_panel, 3 if on else 0)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        self._arrange(self.width() >= 1420)
         self.side.setVisible(self.width() >= 980)
         self.save.setVisible(self.width() >= 720)
 
@@ -1022,7 +1240,7 @@ class StudioLook(QWidget):
             self.refresh(what)
 
     def _base(self, upto: str, text: bool = True) -> tuple[str, list]:
-        where, args, _ = self.b.where(not upto or self.b.kind == "sounds", False, text)
+        where, args, _ = self.b.where(not upto or self.b.kind == "sounds", False, text, self.words())
         parts = [where] if where else []
         for k in ("genre", "artist", "album"):
             if k == upto:
@@ -1035,8 +1253,9 @@ class StudioLook(QWidget):
                 parts.append("EXISTS (SELECT 1 FROM song_artists x WHERE x.song_id = s.id AND x.key = ?)")
                 args = args + [v]
             elif v and k == "album":
-                parts.append("s.album_id = ?")
-                args = args + [int(v)]
+                w, a = db.album_where(int(v))
+                parts.append(w)
+                args = args + a
         return " AND ".join(parts), args
 
     def _options(self, k: str, text: bool = True) -> list[tuple[str, int, str]]:
@@ -1045,7 +1264,13 @@ class StudioLook(QWidget):
         q = {"genre": f"SELECT min(sg.name), count(*), sg.key FROM song_genres sg JOIN songs s ON s.id = sg.song_id LEFT JOIN albums a ON a.id = s.album_id{w} GROUP BY sg.key ORDER BY sg.key",
              "artist": f"SELECT min(sa.name), count(*), sa.key FROM song_artists sa JOIN songs s ON s.id = sa.song_id LEFT JOIN albums a ON a.id = s.album_id{w} GROUP BY sa.key ORDER BY sa.key",
              "album": f"SELECT a.title, count(*), a.id FROM songs s JOIN albums a ON a.id = s.album_id{w} GROUP BY a.id ORDER BY a.title_key, a.year"}[k]
-        return [(n, c, str(key)) for n, c, key in self.page.lib.db.execute(q, args)]
+        out = [(n, c, str(key)) for n, c, key in self.page.lib.db.execute(q, args)]
+        if k == "album":      # the favourites, as an album of their own, first
+            n = self.page.lib.db.execute(f"SELECT count(*) FROM songs s LEFT JOIN albums a ON a.id = s.album_id WHERE s.fav = 1"
+                                         + (f" AND {where}" if where else ""), args).fetchone()[0]
+            if n:
+                out.insert(0, (db.LIKED_NAME, n, str(db.LIKED)))
+        return out
 
     def _pick(self, k, it):
         if it is None or self._filling:
@@ -1086,8 +1311,9 @@ class StudioLook(QWidget):
         where, args = self._base("")
         plain = not any(self.b.picks.values())
         if plain and self.b.kind in ("playlist", "recent", "often"):
-            self.b.fill(self.table.m)
+            self.b.fill(self.table.m, self.words())
         else:
+            self.table.m.fold = self.b.kind != "duplicates"
             self.table.m.load(where, args, self.b.song_order() or db.ORDERS["artist"])
         self.table.unsorted()
         self.n.setText(count(len(self.table.m.ids), "sound" if self.b.kind == "sounds" else "song"))
@@ -1096,9 +1322,7 @@ class StudioLook(QWidget):
 
     def refresh(self, what: str = ""):
         self._stale = False
-        if self.b.kind == "album":
-            pass
-        _, _, wrong = self.b.where()
+        _, _, wrong = self.b.where(words=self.words())
         self.wrong.setText(wrong)
         self.wrong.setVisible(bool(wrong))
         place = self.b.title() if self.b.kind not in dict(SECTIONS) else ""
@@ -1206,7 +1430,7 @@ class StageLook(QWidget):
             x.setCursor(Qt.PointingHandCursor)
             x.setStyleSheet("QPushButton { background: rgba(8,9,20,205); border: 1px solid rgba(255,255,255,40); border-radius: 14px; padding: 5px 14px; color: #ffffff; }"
                             "QPushButton:hover, QPushButton:focus { border-color: #ff9a68; }")
-        self.by.clicked.connect(lambda: self.set_by("folder" if self.by_ == "genre" else "genre"))
+        self.by.clicked.connect(lambda: self.set_by({"genre": "folder", "folder": "energy"}.get(self.by_, "genre")))
         self.place.clicked.connect(self._leave_place)
         self.by_ = str(page.qs.value("music/map", ""))
         self.fx = FxLayer(self.scene)
@@ -1292,11 +1516,11 @@ class StageLook(QWidget):
                 place = self.b.title() if self.b.kind not in dict(SECTIONS) else ""
                 self.place.setVisible(bool(place))
                 self.place.setText(elide(place, self.place.font(), 220) + "  ✕")
-                self.by.setText("By folder" if self.by_ == "folder" else "By genre")
+                self.by.setText(BY_TEXT.get(self.by_, "By genre"))
                 self.by.setVisible(bool(albums) and self.width() > 700 and not place)
             if self._songs(what):
                 self.map.set_found(None)
-                self.n.setText(count(len(self.flow.ids), "sound" if self.b.kind == "sounds" else "song"))
+                self.n.setText(count(len(self.flow.heads), "sound" if self.b.kind == "sounds" else "song"))   # a song here twice counts once
             else:
                 where, args, _ = self.b.where(False)
                 found = {a[0] for a in lib.albums("", "title", where, args)} if where else None
@@ -1368,12 +1592,27 @@ class StageLook(QWidget):
     # ---- groups
     def _group(self, albums):
         """By folder, or by genre: at first whichever tells them apart."""
-        if str(self.page.qs.value("music/map", "")) not in ("genre", "folder"):
+        if str(self.page.qs.value("music/map", "")) not in ("genre", "folder", "energy"):
             self.by_ = "genre" if not albums or sum(bool(a[7]) for a in albums) > len(albums) * .5 else "folder"
         if self.by_ == "genre":
             self.map.of = None
             return
-        folder = dict(self.page.lib.db.execute("SELECT album_id, min(folder) FROM songs WHERE album_id IS NOT NULL GROUP BY album_id").fetchall())
+        if self.by_ == "energy":  # from calm to lively: each album by how lively its songs are, on the whole
+            mean = {a: e for a, e in self.page.lib.db.execute("SELECT album_id, avg(energy) FROM songs WHERE album_id IS NOT NULL "
+                                                                 "AND energy IS NOT NULL GROUP BY album_id")}
+
+            def by_energy(a):
+                e = mean.get(a[0])
+                if e is None:
+                    return "~", "Not worked out yet", None
+                k = next((i for i, (top, _n) in enumerate(ENERGY_BANDS) if e < top), len(ENERGY_BANDS) - 1)
+                return str(k), ENERGY_BANDS[k][1], None
+            by_energy.ordered = True
+            self.map.of = by_energy
+            return
+        lib = self.page.lib
+        heads = lib._heads()
+        folder = {a: lib.head_of(f, heads) for a, f in lib.db.execute("SELECT album_id, min(folder) FROM songs WHERE album_id IS NOT NULL GROUP BY album_id")}
         counts: dict[str, int] = {}
         for f in folder.values():
             counts[f] = counts.get(f, 0) + 1
@@ -1399,7 +1638,7 @@ class StageLook(QWidget):
     def set_by(self, by: str):
         self.by_ = by
         self.page.qs.setValue("music/map", by)
-        self.by.setText("By folder" if by == "folder" else "By genre")
+        self.by.setText(BY_TEXT.get(by, "By genre"))
         self._group(self.map.albums)
         self.map.set_albums(self.map.albums)
         self.map.fit()
@@ -1538,18 +1777,40 @@ class StageLook(QWidget):
             self.card.setGeometry(to.x(), to.y(), cw, self.scene.height() - 28)
             self._slide = slide(self.card, QPoint(self.scene.width() + 10, to.y()), to)
         if x is not None:
-            rows = self.page.lib.album_songs(x[0])
-            all_ = len(rows)
+            lib = self.page.lib
+            rows = lib.album_songs(x[0])
+            all_ = len(lib.one_each_rows(rows))         # a song here twice 1:1 counts once, as it's listed
             if self.b.in_album == x[0]:
                 where, args, _ = self.b.where()
-                rows = self.page.lib.songs(where, args, "s.disc, s.track, s.path, s.sub")
+                rows = lib.songs(where, args, db.IN_ALBUM)
+            once = lib.one_each_rows(rows)
             self.cover.set(x[4], x[1], x[2])
             self.title.setText(x[1])
             self.info.setText(x[2])
-            self.more.setText(", ".join(t for t in (str(x[3]) if x[3] else "", f"{len(rows)} of {count(all_, 'song')}" if len(rows) != all_ else count(all_, "song"), long_time(sum(r.duration or 0 for r in rows))) if t))
+            self.more.setText(", ".join(t for t in (str(x[3]) if x[3] else "", f"{len(once)} of {count(all_, 'song')}" if len(once) != all_ else count(all_, "song"), long_time(sum(r.duration or 0 for r in once))) if t))
             self.tracks.set(rows)
             self.scroll.verticalScrollBar().setValue(0)
+            if self._want_song:
+                self._mark_song()
         self._place()
+
+    _want_song = 0
+
+    def show_song(self, r) -> bool:
+        """The song chosen on its album's card: the map flies there (page.go), the album is chosen as a click would, and the card
+        shows the song when it's up"""
+        self._want_song = r.id
+        if r.album_id in self.map.by_id and self.map.sel != r.album_id:
+            self.map.select(r.album_id)        # its card opens (_on_album → _show_card marks the song)
+        elif self.card.isVisible():
+            self._mark_song()
+        return r.album_id in self.map.by_id
+
+    def _mark_song(self):
+        k = self.tracks.mark(self._want_song)
+        if k >= 0:
+            self._want_song = 0
+            self.scroll.ensureVisible(0, int(k * self.tracks.rh + self.tracks.rh / 2), 0, 80)
 
 
 __all__ = ["Browse", "LibraryLook", "StudioLook", "StageLook", "MiniQueue", "SearchBox", "Lines", "panel", "QButtonGroup", "QLabel"]

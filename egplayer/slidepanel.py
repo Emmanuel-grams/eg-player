@@ -1,10 +1,10 @@
 """A panel that slides in from the right over the video."""
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QPropertyAnimation, Qt, Signal
 from PySide6.QtWidgets import QApplication, QFrame, QWidget
 
-from . import access
+from . import motion
 
 
 class SlidePanel(QFrame):
@@ -19,8 +19,6 @@ class SlidePanel(QFrame):
         self._wish = width
         self.is_open = False
         self._anim = QPropertyAnimation(self, b"pos", self)
-        self._anim.setDuration(240)
-        self._anim.setEasingCurve(QEasingCurve.OutCubic)
         self._anim.finished.connect(lambda: None if self.is_open else self.hide())
         viewer.installEventFilter(self)
         self.hide()
@@ -67,12 +65,15 @@ class SlidePanel(QFrame):
         pass
 
     def _slide(self, x: int):
+        """In from its edge, settling; out again quicker, getting out of the way."""
         self._anim.stop()
-        if access.calm():
+        if not motion.on():
             self.move(x, 0)
             if not self.is_open:
                 self.hide()
             return
+        self._anim.setDuration(motion.ms(motion.NORMAL if self.is_open else motion.FAST))
+        self._anim.setEasingCurve(motion.curve(motion.ENTER if self.is_open else motion.EXIT))
         self._anim.setEndValue(QPoint(x, 0))
         self._anim.start()
 

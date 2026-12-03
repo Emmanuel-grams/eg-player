@@ -7,7 +7,7 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QStackedWidget, QToolButton, QVBoxLayout, QWidget
 
-from .. import equalizer, theme
+from .. import equalizer, motion, theme
 from ..corner import FULL, SAVER, CornerButton
 from .looks import MiniQueue, panel
 from .stage import StageScene
@@ -26,9 +26,11 @@ class Controls(QWidget):
         self.fav = button("heart", "Favourite", 44, 19, c)
         self.fav.setCheckable(True)
         self.fav.clicked.connect(lambda on: pl.now() is not None and pl.favourite([pl.now()], on))
-        self.shuffle = button("shuffle", "Shuffle", 44, 18, dim)
+        self.shuffle = button("shuffle", "Shuffle (Ctrl+Shift+H). Right-click for more ways to shuffle", 44, 18, dim)
         self.shuffle.setCheckable(True)
         self.shuffle.clicked.connect(pl.set_shuffle)
+        self.shuffle.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.shuffle.customContextMenuRequested.connect(lambda at: page.shuffle_menu(self.shuffle.mapToGlobal(at)))
         self.prev, self.nextb = button("prev", "Previous song (Shift+P)", 46, 20, c), button("next", "Next song (Shift+N)", 46, 20, c)
         self.prev.clicked.connect(pl.previous)
         self.nextb.clicked.connect(pl.next)
@@ -142,8 +144,9 @@ class NowLibrary(QWidget):
         self.tags = Elided("", 13, QFont.Normal, "#c9d2d8")
         self.backb = button("back", "Back to your music (Esc)", 44, 18, "#ffffff")
         self.backb.clicked.connect(page.toggle_now)
-        self.views = QStackedWidget()
+        self.views = motion.pages(QStackedWidget(), 8)
         self.lyrics = LyricsView(pl, 25)
+        self.lyrics.menu.connect(page.lyrics_menu)
         self.lyrics.sought.connect(pl.seek)
         self.queue = MiniQueue(page, clear=True)
         self.about = About(page)
@@ -396,6 +399,7 @@ class NowStudio(QWidget):
         wl.addWidget(self.over)
         self.spec = Spectrum(pl, 56)
         self.lyrics = LyricsView(pl, 16)
+        self.lyrics.menu.connect(page.lyrics_menu)
         self.lyrics.sought.connect(pl.seek)
 
         def padded(w):
@@ -420,7 +424,11 @@ class NowStudio(QWidget):
         left.addWidget(head)
         left.addWidget(panel("Waveform", ww), 3)
         left.addLayout(row, 4)
-        p3 = panel("Signal path", padded(self.path), stretch=False)
+        p3 = panel("Signal path", padded(self.path), stretch=False, fold={"qs": page.qs, "key": "music/open_path", "summary": lambda: pl.signal_word()[0]})
+        for s in (pl.songChanged, pl.stateChanged):
+            s.connect(p3.head.update)
+        pl.settingsChanged.connect(lambda _k: p3.head.update())
+        self.path_panel = p3
         left.addWidget(p3)
         right = QVBoxLayout()
         right.setSpacing(10)
@@ -459,7 +467,7 @@ class NowStudio(QWidget):
         self.over.set_song(pl.duration, self.page.wave)
         facts = []
         if r is not None:
-            for a, b in (("Format", r.format), ("Loudness", f"{r.lufs:.1f} LUFS" if r.lufs is not None else ""), ("Peak", f"{r.true_peak:.1f} dB" if r.true_peak is not None else ""), ("Tempo", f"{r.bpm:.0f} BPM" if r.bpm else ""), ("Key", r.mkey or ""),
+            for a, b in (("Format", r.format), ("Loudness", f"{r.lufs:.1f} LUFS" if r.lufs is not None else ""), ("Peak", f"{r.true_peak:.1f} dB" if r.true_peak is not None else ""), ("Tempo", f"{r.bpm or r.abpm:.0f} BPM" if r.bpm or r.abpm else ""), ("Key", r.mkey or r.akey or ""),
                          ("Bit rate", f"{r.bitrate / 1000:,.0f} kbit/s" if r.bitrate else ""), ("Channels", str(r.channels or ""))):
                 if b:
                     facts.append(f'<td style="padding-right:24px"><span style="color:{theme.TEXT_DIM};font-size:12px">{a}</span><br><span style="font-family:Consolas;font-size:15px">{b}</span></td>')
@@ -482,6 +490,7 @@ class NowStage(QWidget):
         o.setContentsMargins(0, 0, 0, 0)
         o.addWidget(self.scene)
         self.lyrics = LyricsView(pl, 30, stage=True)
+        self.lyrics.menu.connect(page.lyrics_menu)
         self.lyrics.setParent(self.scene)
         self.lyrics.sought.connect(pl.seek)
         # ---- the top

@@ -1,4 +1,5 @@
-"""The "Create captions" dialog: language, quality, and the one-time download of a speech model."""
+"""The "Create captions" dialog: language, quality, and the one-time download of a speech model. Also for lyrics by listening
+(the Music page), with the same models."""
 from __future__ import annotations
 
 import html
@@ -20,19 +21,29 @@ class CaptionsDialog(QDialog):
     _progress = Signal(object, object)
     _downloaded = Signal(str)
 
-    def __init__(self, qs, path: str = "", parent=None):
-        """path: the video to make captions for; empty when only setting up automatic captions."""
+    def __init__(self, qs, path: str = "", parent=None, lyrics: str = ""):
+        """path: the video to make captions for; empty when only setting up automatic captions. lyrics: for lyrics by listening
+        instead, what they're for ("“Song”", "12 songs"); "translate" at its end: the translation line alone"""
         super().__init__(parent)
         self.qs = qs
-        self.setWindowTitle("Create captions")
+        self.lyrics = lyrics
+        self.setWindowTitle("Lyrics by listening" if lyrics else "Create captions")
         self.setMinimumWidth(500)
         self._cancel = threading.Event()
         self._downloading = False
         lay = QVBoxLayout(self)
         lay.setSpacing(10)
         what = f"for <b>{html.escape(os.path.basename(path))}</b>" if path else "for your videos"
-        head = QLabel(f"Lyrelight listens to the sound and writes captions {what}. It all happens on this PC: "
-                      f"nothing is uploaded.")
+        if lyrics:
+            only_tr = lyrics.endswith(" translate")
+            name = html.escape(lyrics[: -len(" translate")] if only_tr else lyrics)
+            head = QLabel(f"Lyrelight listens to {name} and makes a translation line, in English, under the lyrics." if only_tr else
+                          f"Lyrelight listens to {name} and writes the words it hears, or times the lyrics there are, line by line "
+                          f"and word by word. It all happens on this PC: nothing is uploaded, and no song is changed: what's made "
+                          f"is a draft, kept apart.")
+        else:
+            head = QLabel(f"Lyrelight listens to the sound and writes captions {what}. It all happens on this PC: "
+                          f"nothing is uploaded.")
         head.setWordWrap(True)
         head.setTextFormat(Qt.RichText)
         lay.addWidget(head)
@@ -43,6 +54,10 @@ class CaptionsDialog(QDialog):
         self.lang.addItem("Detect automatically", "auto")
         for code, name in sorted(captions.LANGUAGES.items(), key=lambda kv: kv[1]):
             self.lang.addItem(name, code)
+        if lyrics:
+            row.itemAt(0).widget().setText("Language sung")
+            at = self.lang.findData(str(qs.value("music/lyrics_language", "auto")))
+            self.lang.setCurrentIndex(max(0, at))
         row.addWidget(self.lang, 1)
         lay.addLayout(row)
 
@@ -69,7 +84,16 @@ class CaptionsDialog(QDialog):
         for c in (self.chk_translate, self.chk_beside, self.chk_auto):
             lay.addWidget(c)
         self.chk_auto.setVisible(bool(path))
-        note = QLabel("Captions appear while they're being made, so you can keep watching. It works best in English and "
+        if lyrics:
+            self.chk_translate.setText("Also a translation line, in English, where it's sung in another language")
+            self.chk_translate.setChecked(lyrics.endswith(" translate") or bool(qs.value("music/lyrics_translate", False, type=bool)))
+            self.chk_translate.setVisible(not lyrics.endswith(" translate"))
+            self.chk_beside.hide()
+            self.chk_auto.hide()
+        note = QLabel("Singing is harder to hear than speech, so some words can come out wrong: what's made is marked as a draft. "
+                      "Lyrics there are stay as they are; only when each line and word is sung is worked out. The speech models "
+                      "are the ones captions use." if lyrics else
+                      "Captions appear while they're being made, so you can keep watching. It works best in English and "
                       "other widely spoken languages. Names, accents, music and several people talking at once can "
                       "come out wrong.")
         note.setProperty("dim", True)
@@ -110,7 +134,7 @@ class CaptionsDialog(QDialog):
         m = captions.MODELS[self.model]
         self.chk_translate.setEnabled(m.translates and not self._downloading)
         self.chk_translate.setToolTip("" if m.translates else "The Best model can't translate; choose Fast or Balanced.")
-        verb = "start" if self._for_video else "turn on"
+        verb = "start" if self._for_video or self.lyrics else "turn on"
         self.btn_ok.setText(verb.capitalize() if captions.has_model(m.key) else f"Download {mb(m.size)} and {verb}")
 
     def _go(self):
@@ -163,6 +187,13 @@ class CaptionsDialog(QDialog):
             self._done()
 
     def _done(self):
+        if self.lyrics:
+            self.qs.setValue("captions/model", self.model)
+            self.qs.setValue("music/lyrics_language", self.lang.currentData())
+            if not self.lyrics.endswith(" translate"):
+                self.qs.setValue("music/lyrics_translate", self.chk_translate.isChecked())
+            self.accept()
+            return
         self.qs.setValue("captions/model", self.model)
         self.qs.setValue("captions/translate", self.chk_translate.isChecked())
         self.qs.setValue("captions/beside", self.chk_beside.isChecked())

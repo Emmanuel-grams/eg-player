@@ -65,6 +65,35 @@ def drawn(title: str, artist: str, size: int) -> QPixmap:
     return pm
 
 
+LIKED = "@liked"     # db.LIKED_COVER: the album of liked songs
+
+
+def liked_cover(size: int) -> QPixmap:
+    """The liked songs' cover: a heart on the accent, darker to the corner"""
+    pm = QPixmap(size, size)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    g = QLinearGradient(0, 0, size, size)
+    g.setColorAt(0, QColor("#ff9a5c"))
+    g.setColorAt(.55, QColor("#e2551f"))
+    g.setColorAt(1, QColor("#5a1f0c"))
+    p.fillRect(pm.rect(), g)
+    # a heart: two round lobes and a point, half the cover wide
+    w = size * .50
+    cx, top = size / 2, size * .31
+    bottom = top + w * .80
+    path = QPainterPath(QPointF(cx, bottom))
+    path.cubicTo(QPointF(cx - w * .62, top + w * .40), QPointF(cx - w * .52, top - w * .16), QPointF(cx - w * .24, top - w * .02))
+    path.cubicTo(QPointF(cx - w * .10, top + w * .04), QPointF(cx, top + w * .14), QPointF(cx, top + w * .17))
+    path.cubicTo(QPointF(cx, top + w * .14), QPointF(cx + w * .10, top + w * .04), QPointF(cx + w * .24, top - w * .02))
+    path.cubicTo(QPointF(cx + w * .52, top - w * .16), QPointF(cx + w * .62, top + w * .40), QPointF(cx, bottom))
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(255, 255, 255, 240))
+    p.drawPath(path)
+    p.end()
+    return pm
+
+
 class Covers(QObject):
     ready = Signal(str)                  # the name of a cover that can be had now
     colorFound = Signal(str, str)        # name, colour
@@ -92,6 +121,11 @@ class Covers(QObject):
 
     def get(self, name: str, size: int = SMALL) -> QPixmap | None:
         """The cover, or None for now: `ready` tells when."""
+        if name == LIKED:
+            key = (name, size)
+            if key not in self._have:
+                self._have[key] = liked_cover(size)
+            return self._have[key]
         if not name or name == "-" or name in self._none:
             return None
         key = (name, size)

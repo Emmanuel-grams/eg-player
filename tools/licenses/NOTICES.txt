@@ -40,6 +40,12 @@ mingw-w64 runtime (inside shell\EGThumbs-*.dll and bin\egmedia.dll, which are Ly
 whisper.cpp, Silero VAD and the Whisper models
     MIT License (bin\whisper\LICENSES.txt).
 
+Steinberg ASIO SDK (two of its headers, inside bin\egaudio.dll, which is Lyrelight's own)
+    Used under the GNU General Public License, version 3, one of the two licences Steinberg offers it under
+    (Steinberg-ASIO-SDK.txt here). ASIO is a trademark and software of Steinberg Media Technologies GmbH, which has
+    nothing to do with Lyrelight. No ASIO driver comes with Lyrelight: it uses those installed with your sound device.
+    Source: https://www.steinberg.net/developers
+
 Microsoft Visual C++ runtime (bin\whisper, _internal)
     Redistributed under Microsoft's terms for Visual Studio's distributable code.
 

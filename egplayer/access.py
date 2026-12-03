@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSlid
 DEFAULTS: dict[str, object] = {
     # seeing
     "size": "auto", "contrast": "auto", "motion": "auto", "colour": "off", "colour_strength": 100, "flash": False,
+    # movement: "motion" is less motion ("on": nothing moves); how quick it is; whether the wheel glides
+    "pace": "usual", "smooth": True,
     # hearing
     "mono": False, "balance": 0, "loud": "off", "subs_always": False, "sdh": False,
     # listening instead of looking
@@ -163,8 +165,8 @@ class Access(QObject):
         return self["motion"] == "on" or (self["motion"] == "auto" and self._windows[1])
 
     def _apply_motion(self):
-        global _calm
-        _calm = self.less_motion
+        global _calm, _pace, _smooth
+        _calm, _pace, _smooth = self.less_motion, str(self["pace"]), bool(self["smooth"])
 
     def captions(self) -> dict:
         c = {k: self._values[k] for k in CAPTIONS}
@@ -174,11 +176,23 @@ class Access(QObject):
 
 
 _calm = False
+_pace = "usual"
+_smooth = True
 
 
 def calm() -> bool:
     """Whether things should appear without moving."""
     return _calm
+
+
+def pace() -> str:
+    """How quick movements are: "slow", "usual" or "quick"."""
+    return _pace
+
+
+def smooth_scrolling() -> bool:
+    """Whether the mouse wheel glides lists and pages (never with less motion)."""
+    return _smooth and not _calm
 
 
 def wanted_scale(qs: QSettings) -> float:

@@ -27,7 +27,7 @@ from PySide6.QtOpenGL import (QOpenGLBuffer, QOpenGLFramebufferObject, QOpenGLSh
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QApplication, QWidget
 
-from . import access, paths, power
+from . import access, infront, paths, power
 
 LOOP = 72.0        # seconds
 BLACK = 0.85       # the picture fades to black
@@ -1161,6 +1161,7 @@ class ScreenSaver(QOpenGLWidget):
         self.setFocusPolicy(Qt.NoFocus)
         self.setMouseTracking(True)
         self.setCursor(Qt.BlankCursor)
+        self.setAttribute(Qt.WA_OpaquePaintEvent)   # it covers everything: nothing under it has to be drawn again with each of its pictures
         self.setAccessibleName("Screen saver")
         self.watched: list[float] = []
         self.on = False
@@ -1496,7 +1497,7 @@ def idle_seconds() -> float:
     return ((ctypes.windll.kernel32.GetTickCount() - i.tick) & 0xFFFFFFFF) / 1000
 
 
-WAITS = (0.5, 1, 3, 5, 10)   # minutes
+WAITS = (0.5, 1, 2, 3, 5, 10)   # minutes
 INTROS = ("short", "long", "off")
 INTRO_WORLD = 4900           # ms until the long one opens into the window
 PAUSED_WAIT = 5.0            # minutes
@@ -1530,9 +1531,9 @@ class SaverControl(QObject):
         self.bare = None                    # the Stage, while it's without its controls
         self.on = bool(qs.value("saver/on", True, type=bool))
         self.paused = bool(qs.value("saver/paused", True, type=bool))
-        self.wait = float(qs.value("saver/wait", 1.0, type=float))
+        self.wait = float(qs.value("saver/wait", 2.0, type=float))
         if self.wait not in WAITS:
-            self.wait = 1.0
+            self.wait = 2.0
         self.saver: ScreenSaver | None = None
         self.idle = idle_seconds
         self.now = time.monotonic
@@ -1545,6 +1546,20 @@ class SaverControl(QObject):
         self._timer = QTimer(self, interval=1000, timeout=self._tick)
         self._timer.start()
         window.installEventFilter(self)
+        QApplication.instance().applicationStateChanged.connect(self._app_state)
+
+    def front(self) -> bool:
+        """Lyrelight is the window last chosen, and no other program's window is above it on its monitor."""
+        return infront.in_front(int(self.window.winId()))
+
+    def _app_state(self, state):
+        if state != Qt.ApplicationActive and self.showing:
+            QTimer.singleShot(250, self._other_chosen)
+
+    def _other_chosen(self):
+        """Another program has been chosen meanwhile: it's for that one now."""
+        if self.showing and QApplication.applicationState() != Qt.ApplicationActive and not infront.chosen_last(int(self.window.winId())):
+            self.end(quick=True)
 
     @property
     def showing(self) -> bool:
@@ -1571,12 +1586,12 @@ class SaverControl(QObject):
         now = self.now()
         if what == "over":  # movie mode, and the films are over: whatever happens in other programs
             still = now - max(self.touched(), self._woken)
-            return now - since >= MOVIE_WAIT and still >= (MOVIE_AGAIN if self._woken > since else MOVIE_WAIT / 2)
+            return now - since >= MOVIE_WAIT and still >= (MOVIE_AGAIN if self._woken > since else MOVIE_WAIT / 2) and self.front()
         idle = self.idle()
         wait = PAUSED_WAIT if what == "paused" else self.wait
         if what == "paused" and not self.paused:
             return False
-        return now - since >= wait * 60 and idle >= wait * 60
+        return now - since >= wait * 60 and idle >= wait * 60 and self.front()
 
     def _tick(self):
         what = self.state()
@@ -1598,8 +1613,7 @@ class SaverControl(QObject):
         if stage is None and not asked and self.state() in ("playing", "music"):
             return
         self._began_in = self.state()
-        # by itself only if it doesn't cover another program somebody looks at
-        self._fills = self.fill and not w.isFullScreen() and (asked or w.isActiveWindow())
+        self._fills = self.fill and not w.isFullScreen()      # by itself it starts only in front of everything: see front()
         self._from = w.cursor().pos()
         self._quiet_until = self.now() + .6
         if stage is not None:

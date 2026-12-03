@@ -92,90 +92,18 @@ class ColourSample(QWidget):
         p.end()
 
 
-class AccessDialog(QDialog, Form):
-    restartRequested = Signal()
-    testVoice = Signal()
-    _label_width = 110
+class AccessPages:
+    """The accessibility pages, for a Form with `a` (the settings) and a `testVoice` signal: in their own window and in Settings."""
 
-    def __init__(self, a: access.Access, parent=None, scale: float = 1.0):
-        super().__init__(parent)
-        self.a = a
-        self._scale = scale
-        self._start_form(a)
-        self.setWindowTitle("Accessibility")
-        self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
-        area = (parent.screen() if parent is not None else QGuiApplication.primaryScreen()).availableGeometry()
-        self.resize(min(760, area.width() - 40), min(620, area.height() - 60))
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 10)
-        body = QHBoxLayout()
-        body.setSpacing(0)
-        self.list = QListWidget()
-        self.list.setObjectName("accessPages")
-        self.list.setAccessibleName("Pages")
-        self.list.setFixedWidth(160)
-        self.list.addItems(PAGES)
-        self.pages = QStackedWidget()
-        for build in (self._seeing, self._captions, self._hearing, self._spoken, self._keyboard):
-            self.pages.addWidget(self._page(build, "accessArea"))
-        self.list.currentRowChanged.connect(self.pages.setCurrentIndex)
-        self.list.setCurrentRow(0)
-        body.addWidget(self.list)
-        body.addWidget(self.pages, 1)
-        lay.addLayout(body, 1)
-        row = QHBoxLayout()
-        row.setContentsMargins(12, 6, 12, 0)
-        self.btn_reset = QPushButton("Reset everything here")
-        self.btn_close = QPushButton("Close")
-        self.btn_reset.setAutoDefault(False)
-        self.btn_close.setDefault(True)
-        self.lbl_restart = QLabel("The new size shows after a restart.")
-        self.lbl_restart.setProperty("dim", True)
-        self.btn_restart = QPushButton("Restart now")
-        self.btn_restart.setAutoDefault(False)
-        row.addWidget(self.btn_reset)
-        row.addStretch(1)
-        row.addWidget(self.lbl_restart)
-        row.addWidget(self.btn_restart)
-        row.addWidget(self.btn_close)
-        lay.addLayout(row)
-        self.btn_reset.clicked.connect(self._reset)
-        self.btn_close.clicked.connect(self.close)
-        self.btn_restart.clicked.connect(self.restartRequested)
-        access.make_keyboard(self)
-        a.changed.connect(lambda _k: self.refresh())
-        self.refresh()
-
-    def sizeHint(self):
-        return QSize(760, 620)
-
-    def show_page(self, name: str):
-        self.list.setCurrentRow(PAGES.index(name))
-
-    def _reset(self):
-        if QMessageBox.question(self, "Accessibility", "Set everything on these pages back?") == QMessageBox.Yes:
-            self.a.reset()
-
-    def refresh(self):
-        self.refresh_form()
-        self.preview.update()
-        self.sample.update()
-        own = not self.a["sub_windows"]
-        for w in self._own_style:
-            w.setEnabled(own)
-        waiting = abs(access.wanted_scale(self.a.qs) - self._scale) > 0.01
-        self.lbl_restart.setVisible(waiting)
-        self.btn_restart.setVisible(waiting)
-
-    # ---------------------------------------------------------------- pages
     def _seeing(self):
         self._title("Size of text and buttons", "Automatic follows Windows (Settings, Accessibility, Text size).")
         self._choice("size", ("auto", "Automatic"), ("100", "100 %"), ("115", "115 %"), ("130", "130 %"))
         self._choice("size", ("150", "150 %"), ("175", "175 %"), ("200", "200 %"))
         self._title("High contrast", "Black, white and yellow, with clear borders. Automatic follows the contrast themes of Windows.")
         self._choice("contrast", ("auto", "Automatic"), ("off", "Off"), ("on", "On"))
-        self._title("Less motion", "Panels and controls appear without sliding or growing, and videos in the media browser don't play "
-                                   "while the pointer is on them. Automatic follows the animation setting of Windows.")
+        self._title("Less motion", "Pages, panels, menus and controls appear without fading, sliding or growing, lists don't glide, "
+                                   "and videos in the media browser don't play while the pointer is on them. Automatic follows the "
+                                   "animation setting of Windows. The same switch is under General, Animations.")
         self._choice("motion", ("auto", "Automatic"), ("off", "Off"), ("on", "On"))
         self._title("Colours in videos", "Moves colours that are hard to tell apart to ones that aren't. Above: as they are; below: as shown.")
         self.sample = ColourSample(self.a)
@@ -252,3 +180,82 @@ class AccessDialog(QDialog, Form):
         self._title("Time to decide", "For \"Up next\" and for messages on the screen.")
         self._choice("patience", ("normal", "Normal"), ("long", "Longer"), ("wait", "Wait for me"))
         self._note("\"Wait for me\" never starts the next video by itself, not even from the queue.")
+
+    def _refresh_access(self):
+        self.preview.update()
+        self.sample.update()
+        own = not self.a["sub_windows"]
+        for w in self._own_style:
+            w.setEnabled(own)
+
+
+class AccessDialog(QDialog, AccessPages, Form):
+    restartRequested = Signal()
+    testVoice = Signal()
+    _label_width = 110
+
+    def __init__(self, a: access.Access, parent=None, scale: float = 1.0):
+        super().__init__(parent)
+        self.a = a
+        self._scale = scale
+        self._start_form(a)
+        self.setWindowTitle("Accessibility")
+        self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
+        area = (parent.screen() if parent is not None else QGuiApplication.primaryScreen()).availableGeometry()
+        self.resize(min(760, area.width() - 40), min(620, area.height() - 60))
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 10)
+        body = QHBoxLayout()
+        body.setSpacing(0)
+        self.list = QListWidget()
+        self.list.setObjectName("accessPages")
+        self.list.setAccessibleName("Pages")
+        self.list.setFixedWidth(160)
+        self.list.addItems(PAGES)
+        self.pages = QStackedWidget()
+        for build in (self._seeing, self._captions, self._hearing, self._spoken, self._keyboard):
+            self.pages.addWidget(self._page(build, "accessArea"))
+        self.list.currentRowChanged.connect(self.pages.setCurrentIndex)
+        self.list.setCurrentRow(0)
+        body.addWidget(self.list)
+        body.addWidget(self.pages, 1)
+        lay.addLayout(body, 1)
+        row = QHBoxLayout()
+        row.setContentsMargins(12, 6, 12, 0)
+        self.btn_reset = QPushButton("Reset everything here")
+        self.btn_close = QPushButton("Close")
+        self.btn_reset.setAutoDefault(False)
+        self.btn_close.setDefault(True)
+        self.lbl_restart = QLabel("The new size shows after a restart.")
+        self.lbl_restart.setProperty("dim", True)
+        self.btn_restart = QPushButton("Restart now")
+        self.btn_restart.setAutoDefault(False)
+        row.addWidget(self.btn_reset)
+        row.addStretch(1)
+        row.addWidget(self.lbl_restart)
+        row.addWidget(self.btn_restart)
+        row.addWidget(self.btn_close)
+        lay.addLayout(row)
+        self.btn_reset.clicked.connect(self._reset)
+        self.btn_close.clicked.connect(self.close)
+        self.btn_restart.clicked.connect(self.restartRequested)
+        access.make_keyboard(self)
+        a.changed.connect(lambda _k: self.refresh())
+        self.refresh()
+
+    def sizeHint(self):
+        return QSize(760, 620)
+
+    def show_page(self, name: str):
+        self.list.setCurrentRow(PAGES.index(name))
+
+    def _reset(self):
+        if QMessageBox.question(self, "Accessibility", "Set everything on these pages back?") == QMessageBox.Yes:
+            self.a.reset()
+
+    def refresh(self):
+        self.refresh_form()
+        self._refresh_access()
+        waiting = abs(access.wanted_scale(self.a.qs) - self._scale) > 0.01
+        self.lbl_restart.setVisible(waiting)
+        self.btn_restart.setVisible(waiting)

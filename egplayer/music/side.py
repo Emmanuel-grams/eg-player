@@ -6,7 +6,7 @@ import os
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem
+from PySide6.QtWidgets import QTreeWidgetItem
 
 from .. import theme
 from ..browser import natural_key
@@ -54,7 +54,7 @@ def kids_of(node: Node, top: bool) -> list[tuple[str, Node]]:
     return sorted(out, key=lambda x: natural_key(x[0]))
 
 
-class Side(QTreeWidget):
+class Side(theme.RowTree):
     chosen = Signal(str, object)
 
     def __init__(self):
