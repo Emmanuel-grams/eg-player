@@ -3,6 +3,7 @@ of the sound, the switch between the looks."""
 from __future__ import annotations
 
 import math
+import os
 import time
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
@@ -881,7 +882,8 @@ class LyricsView(QWidget):
                 for k, part in enumerate(self._rows[i][3]):
                     p.drawText(QRectF(0, ty + k * th, self.width(), th), int(align | Qt.AlignVCenter), part)
         # what it is: a draft by listening, or listening now
-        mark = note or ({"written": "A draft: written by listening, on this PC", "timed": "Timed by listening, on this PC: a draft"}
+        mark = note or ({"written": "A draft: written by listening, on this PC", "timed": "Timed by listening, on this PC: a draft",
+                         "tapped": "Timed by you"}
                         .get(ly.draft, ""))
         if mark:
             p.setFont(font(11 if not self.stage else 12))
@@ -996,7 +998,20 @@ def fill_song_menu(m: QMenu, page, rows, extra=None):
     if len(rows) <= 4:
         m.addAction("Compare these" if len(rows) > 1 else "Compare with other versions", lambda: page.show_compare([x.path for x in rows]))
     m.addAction("Export as you hear it…", lambda: page.show_deliver(list(dict.fromkeys(x.path for x in rows))))
+    m.addAction("Convert…", lambda: page.show_convert(rows))
+    m.addAction("Copy to a phone or USB…", lambda: page.show_carry(rows))
+    cue = list(dict.fromkeys(x.path for x in rows if x.sub))
+    if cue:
+        a = m.addAction("Split into files…", lambda: page.show_convert(
+            [s for p in cue for s in page.lib.songs("s.path=? COLLATE NOCASE", (p,), "s.sub")] or [x for x in rows if x.sub], split=True))
+        a.setToolTip("Each song of the CUE sheet into a file of its own, cut at its sample")
     m.addAction("Lyrics by listening…", lambda: page.listen_lyrics(rows))
+    if len(rows) == 1:
+        m.addAction("Time the lyrics by tapping…", lambda: page.show_tap(r))
+    folders = list(dict.fromkeys(os.path.dirname(x.path) for x in rows if x.path))
+    if (r.id or 0) >= 0 and folders:
+        a = m.addAction("This is an audiobook", lambda: page.mark_books(folders, True))
+        a.setToolTip("Its folder goes to Audiobooks: it goes on where it was left, and isn't among the songs")
     m.addAction("Check for faults…", lambda: page.show_deliver(list(dict.fromkeys(x.path for x in rows)), True))
     files = list(dict.fromkeys(x.path for x in rows if not x.sub))
     a = m.addAction("Edit tags…", lambda: page.show_tags(files))

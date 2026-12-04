@@ -1,5 +1,5 @@
-"""Lyrics: from the file itself, or an .lrc or .txt file beside it, or a draft made by listening on this PC (listen.py), kept in
-Lyrelight's own folder and never written into the song. No Qt in here."""
+"""Lyrics: from the file itself, or an .lrc or .txt file beside it, or a draft made by listening on this PC (listen.py) or timed by
+tapping (tapping.py), kept in Lyrelight's own folder and never written into the song. No Qt in here."""
 from __future__ import annotations
 
 import hashlib
@@ -207,26 +207,33 @@ def draft_lyrics(d: dict | None) -> Lyrics:
     lines = _lines(d)
     if not lines:
         return Lyrics()
-    made = "timed" if d.get("made") == "timed" else "written"
-    return Lyrics(lines, True, "listening on this PC", made, str(d.get("language") or ""))
+    made = d.get("made") if d.get("made") in ("timed", "tapped") else "written"
+    return Lyrics(lines, True, "timed by you" if made == "tapped" else "listening on this PC", made, str(d.get("language") or ""))
 
 
 def to_lrc(ly: Lyrics) -> str:
-    """Timed lyrics as an .lrc file, a line each (for other players too)"""
-    def stamp(t):
+    """Timed lyrics as an .lrc file, a line each (for other players too); a line whose words are timed gets each word's time as
+    well, in the enhanced form (<mm:ss.xx> before each word) that players showing words read, and the others pass over"""
+    def stamp(t, a="[", b="]"):
         cs = int(round(max(0.0, t) * 100))
-        return f"[{cs // 6000:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}]"
+        return f"{a}{cs // 6000:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}{b}"
+
+    def line(x):
+        if x.words and " ".join(w.strip() for _, w in x.words if w.strip()) == x.text:
+            return stamp(x.at) + " ".join(stamp(t, "<", ">") + w.strip() for t, w in x.words if w.strip())
+        return stamp(x.at) + x.text
     head = [f"[la:{ly.language}]"] if ly.language else []
-    return "\n".join(head + ["[re:Lyrelight, by listening]"] + [stamp(x.at) + x.text for x in ly.lines]) + "\n"
+    how = "timed by tapping" if ly.draft == "tapped" else "by listening"
+    return "\n".join(head + [f"[re:Lyrelight, {how}]"] + [line(x) for x in ly.lines]) + "\n"
 
 
 def find(path: str, sub: int = 0, title: str = "") -> Lyrics:
     """The lyrics of a song: timed ones first, wherever they are (a draft made by listening is timed, but comes after timed ones
-    there were); a translation line made by listening, where there's one"""
+    there were; lyrics the listener timed by tapping come before all); a translation line made by listening, where there's one"""
     got = _find(path, sub, title)
     d = load_draft(path, sub)
     if d is not None:
-        if not got.timed and d.get("lines"):
+        if d.get("lines") and (not got.timed or d.get("made") == "tapped"):
             got = draft_lyrics(d)
         translate_lines(got, d.get("translation") or [])
     return got

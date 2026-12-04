@@ -373,7 +373,7 @@ class FxPanel(slidepanel.SlidePanel):
         self.sets.setFrameShape(QFrame.NoFrame)
         self.sets.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.sets.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        self.sets.setStyleSheet("QListWidget { background: transparent; border: 0; outline: 0; } QListWidget::item { padding: 7px 10px; border-radius: 5px; }"
+        self.sets.setStyleSheet("QListWidget { background: transparent; border: 0; outline: 0; } QListWidget::item { padding: 8px 10px; border-radius: 5px; }"
                                 f"QListWidget::item:hover {{ background: {theme.PANEL_2}; }} QListWidget::item:selected {{ background: {SELECT}; color: {theme.TEXT}; border: 0; }}")
         self.sets.setTextElideMode(Qt.ElideNone)
         self.sets.itemClicked.connect(self._use)

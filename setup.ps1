@@ -4,6 +4,11 @@
 #     captions, whisper.cpp (ggml-org) with the Silero speech detector into .\bin
 #   - for stems, Eigen (into .\deps, to compile egstem with) and the Demucs weights (into .\bin\stems), then compiles
 #     egstem (tools\build_egstem.ps1)
+#   - for MilkDrop, projectM 4.1.8 and GLEW 2.3.1 (sources, into .\deps) and the Cream of the Crop presets with the texture
+#     pack (into .\deps\milkdrop, each file checked against tools\milkdrop\manifest.tsv), then compiles projectM-4.dll
+#     (tools\build_projectm.ps1)
+#   - EG Tessel, the EG apps' typeface (SIL OFL 1.1), and its OFL.txt into .\assets\fonts from the EG font family folder
+#     beside this one, if it's there (tools\copy_fonts.ps1); it isn't part of the source
 #   - with -InstallerTools: installs Inno Setup 7, GitHub CLI and Git for the current user (used by release.ps1)
 # Usage:  powershell -ExecutionPolicy Bypass -File setup.ps1 [-InstallerTools]
 param([switch]$InstallerTools)
@@ -102,6 +107,41 @@ try {
         New-Item -ItemType Directory -Force "$bin\stems" | Out-Null
         Copy-Item "$tmp\htdemucs.bin" "$bin\stems\ggml-model-htdemucs-4s-f16.bin" -Force
     }
+    # MilkDrop: projectM and GLEW pinned like the rest; projectM's tarball is kept, as Lyrelight ships its source (the LGPL)
+    $pins = @(
+        @{ Name = "projectM 4.1.8"; Dir = "$root\deps\projectm"; Test = "libprojectM-4.1.8\src\libprojectM\ProjectM.cpp"; Keep = $true
+           Url = "https://github.com/projectM-visualizer/projectm/releases/download/v4.1.8/libprojectM-4.1.8.tar.gz"
+           Sha = "F72135E8B8E5FD807F908537255B41AC7BA4830309265E830CB756535487239E" },
+        @{ Name = "GLEW 2.3.1"; Dir = "$root\deps\glew"; Test = "glew-2.3.1\src\glew.c"; Keep = $false
+           Url = "https://github.com/nigels-com/glew/releases/download/glew-2.3.1/glew-2.3.1.tgz"
+           Sha = "B64790F94B926ACD7E8F84C5D6000A86CB43967BD1E688B03089079799C9E889" })
+    foreach ($p in $pins) {
+        if (Test-Path (Join-Path $p.Dir $p.Test)) { continue }
+        Write-Host "Downloading $($p.Name) (to compile MilkDrop with)..."
+        $file = "$tmp\" + ($p.Url -split '/')[-1]
+        Invoke-WebRequest $p.Url -OutFile $file -UseBasicParsing
+        if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $p.Sha) { throw "$($p.Name) failed its SHA-256 check" }
+        New-Item -ItemType Directory -Force $p.Dir | Out-Null
+        tar -xzf $file -C $p.Dir
+        if ($LASTEXITCODE -ne 0) { throw "$($p.Name) couldn't be unpacked" }
+        if ($p.Keep) { Copy-Item $file $p.Dir -Force }
+    }
+    # the presets have no licence (tools\milkdrop\README.md); the build checks every file against the manifest
+    $packs = @(@{ Name = "cream-of-the-crop"; Repo = "presets-cream-of-the-crop"; Commit = "0180df21f5e0bd39b9060cc5de420ed2f1f9e509" },
+               @{ Name = "texture-pack"; Repo = "presets-milkdrop-texture-pack"; Commit = "6368812f27bc747b517218fbf89d21d59afce4d9" })
+    foreach ($k in $packs) {
+        $dir = "$root\deps\milkdrop\$($k.Name)"
+        if (Test-Path $dir) { continue }
+        Write-Host "Downloading the MilkDrop presets: $($k.Name)..."
+        $zip = "$tmp\$($k.Name).zip"
+        Invoke-WebRequest "https://github.com/projectM-visualizer/$($k.Repo)/archive/$($k.Commit).zip" -OutFile $zip -UseBasicParsing
+        $into = "$tmp\$($k.Name)"
+        & "$root\.venv\Scripts\python.exe" -I -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" $zip $into
+        if ($LASTEXITCODE -ne 0) { throw "the $($k.Name) pack couldn't be unpacked" }
+        $top = (Get-ChildItem -LiteralPath $into -Directory | Select-Object -First 1).FullName
+        New-Item -ItemType Directory -Force "$root\deps\milkdrop" | Out-Null
+        Move-Item -LiteralPath $top -Destination $dir
+    }
     $haveIscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
                   "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ }
     if ($InstallerTools -and -not $haveIscc) {
@@ -142,4 +182,6 @@ try {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
 & "$root\tools\build_egstem.ps1"
+& "$root\tools\build_projectm.ps1"
+& "$root\tools\copy_fonts.ps1"
 Write-Host "Done. Start with:  .venv\Scripts\pythonw.exe run.pyw   (or run build.ps1 for Lyrelight.exe)"

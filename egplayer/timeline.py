@@ -53,11 +53,11 @@ class TimelineView(QWidget):
         self._insert_idx: int | None = None
         self._drop_t: float | None = None
         self._hover_edge = None
-        self.f_small = QFont("Segoe UI")
+        self.f_small = theme.ui_font()
         self.f_small.setPixelSize(11)
         self.f_mono = QFont("Consolas")
         self.f_mono.setPixelSize(10)
-        self.f_name = QFont("Segoe UI")
+        self.f_name = theme.ui_font()
         self.f_name.setPixelSize(12)
         self.f_name.setWeight(QFont.DemiBold)
 

@@ -8,7 +8,7 @@ from PySide6.QtGui import QFont, QGuiApplication
 from PySide6.QtWidgets import (QAbstractButton, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
-from . import access, motion, paths, saver, tray, updater
+from . import access, motion, paths, saver, titlebar, tray, updater
 from .access_dialog import PAGES as ACCESS_PAGES
 from .access_dialog import AccessPages
 from .enhance_panel import EnhancePanel
@@ -361,6 +361,7 @@ class SettingsDialog(QDialog, AccessPages, Form):
             "login": (tray.starts_with_windows, w.tray.set_starts_with_windows),
             "login_how": (lambda: tray.start_how(qs), lambda v: qs.setValue("window/start_how", v)),
             "close_tray": (w.tray.close_to_tray, w.tray.set_close_to_tray),
+            "title_bar": (lambda: bool(qs.value(titlebar.KEY, False, type=bool)), w.set_windows_title_bar),
         }))
         self._title("When Lyrelight starts", "Opened without a video, song or sound, it begins with its title.")
         self._choice("intro", ("short", "Short intro"), ("long", "Long, with the world behind it"), ("off", "No intro"))
@@ -383,6 +384,9 @@ class SettingsDialog(QDialog, AccessPages, Form):
         self._button(("Look for updates now…", w.check_updates))
         self._title("Above other windows", "Full screen isn't affected; the mini player is always on top.")
         self._choice("on_top", ("off", "Never"), ("playing", "While a video plays"), ("always", "Always"))
+        self._title("Title bar", "Lyrelight's top row has its name and the minimize, maximize and close buttons, in place of "
+                    "Windows' title bar. Drag the row to move the window; double-click it to maximize.")
+        self._check("title_bar", "Use Windows' title bar", "Windows' own title bar comes back above the row.")
         self._use(self.a)
         self._title("Animations", "Pages fade in, panels slide in, menus drop into place and lists glide. “Like "
                     "Windows” follows Windows' animation effects (Settings, Accessibility, Visual effects). Off is the same as "
@@ -594,6 +598,37 @@ class SettingsDialog(QDialog, AccessPages, Form):
                 got["st_" + r.key] = (lambda k=r.key: int(round(rules()[k][1])), lambda v, k=r.key: put_rule(k, 1, v))
             return got
 
+        def book_rule(key, kind):
+            from .music import books
+
+            def get():
+                r = books.read_rules(str(qs.value("music/book_rules", "") or ""))
+                return int(round(r[key])) if kind is int else bool(r[key])
+
+            def put(v):
+                r = books.read_rules(str(qs.value("music/book_rules", "") or ""))
+                r[key] = kind(v)
+                qs.setValue("music/book_rules", books.rules_text(r))
+                if w._music is not None:
+                    w._music.set_book_rules(r)
+            return get, put
+
+        def visual(key, default, kind):
+            """the Visuals window's: it takes them at once"""
+            def put(v):
+                qs.setValue("music/" + key, kind(v))
+                if w._music is not None:
+                    w._music.visuals_changed()
+            return lambda: kind(qs.value("music/" + key, default, type=kind)), put
+
+        def server(key, default, kind):
+            """your own server's: the cache takes its size at once"""
+            def put(v):
+                qs.setValue("servers/" + key, kind(v))
+                if w._music is not None:
+                    w._music.servers_changed()
+            return lambda: kind(qs.value("servers/" + key, default, type=kind)), put
+
         def by(v):
             p = w._music
             if p is not None and "look2" in p.views:
@@ -627,6 +662,18 @@ class SettingsDialog(QDialog, AccessPages, Form):
             "tags_forget_on": (lambda: qs.value("tags/forget_on", False, type=bool), lambda v: qs.setValue("tags/forget_on", bool(v))),
             "tags_forget_days": (lambda: int(qs.value("tags/forget_days", 90, type=int)), lambda v: qs.setValue("tags/forget_days", int(v))),
             "online_mb": (lambda: qs.value("online/mb_on", False, type=bool), lambda v: qs.setValue("online/mb_on", bool(v))),
+            "online_ctdb": (lambda: qs.value("online/ctdb_on", False, type=bool), lambda v: qs.setValue("online/ctdb_on", bool(v))),
+            "cd_offset": (lambda: int(qs.value("cd/offset", 0, type=int)), lambda v: qs.setValue("cd/offset", int(v))),
+            "cd_secure": (lambda: qs.value("cd/secure", True, type=bool), lambda v: qs.setValue("cd/secure", bool(v))),
+            "book_m4b": book_rule("m4b", bool), "book_genre": book_rule("genre", bool), "book_folder": book_rule("folder", bool),
+            "book_back_on": book_rule("back_on", bool), "book_back": book_rule("back", int),
+            "alarm_wake": (lambda: qs.value("music/alarm_wake", False, type=bool),
+                           lambda v: (qs.setValue("music/alarm_wake", bool(v)), w.alarms._plan())),
+            "alarm_snooze": (lambda: int(qs.value("music/alarm_snooze", 9, type=int)), lambda v: qs.setValue("music/alarm_snooze", int(v))),
+            "milk_change_on": visual("milkdrop_change_on", True, bool), "milk_change": visual("milkdrop_change", 20, int),
+            "milk_guard": visual("milkdrop_guard", True, bool),
+            "server_keep_on": server("keep_on", True, bool), "server_keep": server("keep_gb", 2, int),
+            "server_tell": server("tell_played", True, bool),
             **remastering(),
             **stemming(),
         }))
@@ -689,10 +736,68 @@ class SettingsDialog(QDialog, AccessPages, Form):
         self._linked(self._check("tags_forget_on", "Let go of the way back for old changes", "Off: every change can be undone, however old."),
                      self._slider("tags_forget_days", "Older than", 7, 365, " days"))
         self._button(("Edit tags…", lambda: w.music.show_tags()))
+        self._title("Audiobooks", "Kept apart from the songs, in the Audiobooks window (Music → Audiobooks, Ctrl+Shift+B): never "
+                                  "among albums, shuffles or song radio. Each goes on where it was left, at a speed of its own. What's an "
+                                  "audiobook, from the folders music is looked for in:")
+        self._check("book_m4b", "Files ending in .m4b")
+        self._check("book_genre", "Songs whose genre is Audiobook", "In other languages too: Hörbuch, livre audio, audiolibro, luisterboek…")
+        self._check("book_folder", "Everything in a folder called Audiobooks")
+        self._note("A folder can be made one, or not one, whatever these say: right-click a song and choose This is an audiobook, or "
+                   "Not an audiobook in the Audiobooks window.", 0)
+        self._linked(self._check("book_back_on", "Go back a little when a book goes on", "So the sentence it stopped in is heard again. "
+                                                                                         "Off: it goes on exactly where it was left."),
+                     self._slider("book_back", "Go back", 1, 60, " s"))
+        self._button(("Audiobooks…", lambda: w.music.show_books()))
+        self._title("Alarm clock", "Music at a time you choose, once or on chosen days, rising gently from silence (Music → Alarm "
+                                   "clock). Alarms ring while Lyrelight is running, in the notification area too. The sleep timer is "
+                                   "in the sound menu: it fades the music out and pauses it.")
+        self._check("alarm_wake", "Wake the PC from sleep for an alarm", "Where Windows allows wake timers (Power Options). The PC "
+                                                                          "stays on afterwards. Off: an alarm rings only if the PC is awake.")
+        self._slider("alarm_snooze", "Snooze for", 1, 30, " min")
+        self._button(("Alarm clock…", lambda: w.music.show_alarms()))
+        self._title("Copy to a phone or USB", "Songs, liked songs and playlists onto a USB drive, a memory card, a phone or any "
+                                              "folder (Music → Copy to a phone or USB, or right-click songs): as they are where "
+                                              "it plays them, converted where it doesn't. Nothing is copied twice, every copy is "
+                                              "checked, and only songs Lyrelight copied there are ever removed. What it plays and "
+                                              "what the others become are chosen in its window, and kept.")
+        self._button(("Copy to a phone or USB…", lambda: w.music.show_carry()))
+        self._title("Your own server", "Music on your own Jellyfin or OpenSubsonic server (Navidrome, Gonic, Airsonic…), in the Your own "
+                                       "server window (Music → Your own server). Nothing is asked of any server until you add one there. "
+                                       "Your password isn't kept: the key the server gives for it is, in Windows' Credential Manager. "
+                                       "Songs are fetched whole before they play, the next while one plays.")
+        self._linked(self._check("server_keep_on", "Keep fetched songs on this PC", "So they play at once next time; the ones played "
+                                                                                     "longest ago go first. Off: only the song playing "
+                                                                                     "and the next are kept."),
+                     self._slider("server_keep", "Up to", 1, 50, " GB"))
+        self._check("server_tell", "Tell the server what was played", "A song heard to its half, or for four minutes, counts on the "
+                                                                       "server, as in its own apps. It isn't counted here.")
+        self._server_buttons = self._button(("Empty what's kept", self._empty_servers), ("Your own server…", lambda: w.music.show_servers()))
+        self._servers_shown()
+        self._title("Visuals", "Pictures moved by the music, in the Visuals window (Music → Visuals, Ctrl+Shift+V): Bars, Wave, "
+                               "Rings and Stereo, and MilkDrop, which draws thousands of presets made by its users over twenty years.")
+        self._linked(self._check("milk_change_on", "MilkDrop changes preset by itself", "Off: a preset stays until you choose "
+                                                                                       "another (Right arrow)."),
+                     self._slider("milk_change", "Every", 5, 120, " s"))
+        self._check("milk_guard", "Dim flashing lights in MilkDrop", "Smooths and darkens the picture while much of it flashes. "
+                                                                     "Always on when Dim flashing lights is on in Accessibility.")
+        self._milk_hidden = self._button(("Bring back hidden presets", self._unhide_presets))
+        self._milk_hidden_shown()
+        self._button(("Visuals…", lambda: w.music.show_visuals()))
+        self._title("Audio CDs", "Played and copied in the Audio CD window (Music → Audio CD). A copy is the disc as it was made: every "
+                                 "drive reads a few samples early or late, and that's taken back here.")
+        self._slider("cd_offset", "Read offset", -3000, 3000, " samples")
+        self._note("Your drive's, if you know it. If not: copy a disc with comparing switched on (Online, below); when it matches "
+                   "other people's copies but moved, Lyrelight says by how much and sets it with one click.", 0)
+        self._check("cd_secure", "Copy securely", "Every part read twice, with the drive's cache emptied between, and again where the two "
+                                                  "differ. Two to three times slower; off: read once.")
+        self._button(("Audio CD…", lambda: w.music.show_cd()), ("Convert…", lambda: w.music.show_convert()))
         self._title("Online", "Off until switched on, and then used only when you ask, with Look up online in the tag editor. Lyrelight names "
                               "itself (Lyrelight, its version, its project's page); never you.")
         self._check("online_mb", "Look up albums on MusicBrainz", "The album's name and artist go to musicbrainz.org, once a second at most; "
                                                                    "covers come from the Cover Art Archive. What came back is kept on this PC.")
+        self._check("online_ctdb", "Compare copied CDs with the CUETools database", "And find a CD's names there. The disc's table of "
+                                                                                     "contents goes to db.cue.tools, nothing else; its "
+                                                                                     "contents are public domain.")
         key_row = QHBoxLayout()
         key_lab = QLabel("AcoustID key")
         key_lab.setFixedWidth(self._label_width)
@@ -925,6 +1030,51 @@ class SettingsDialog(QDialog, AccessPages, Form):
         m = self.w.music
         m.discover_all(not m.discover_now)
         self._discover_shown()
+
+    def _milk_hidden_shown(self):
+        v = self.w.qs.value("music/milkdrop_hidden", [])
+        n = len([v] if isinstance(v, str) and v else v or [])
+        b = self._milk_hidden[0]
+        b.setText(f"Bring back hidden presets ({n})" if n else "Bring back hidden presets")
+        b.setEnabled(n > 0)
+        b.setToolTip("MilkDrop presets you chose Not this one for")
+
+    def _unhide_presets(self):
+        self.w.qs.setValue("music/milkdrop_hidden", [])
+        if self.w._music is not None:
+            self.w._music.visuals_changed()
+        self._milk_hidden_shown()
+
+    def _server_folders(self) -> list[str]:
+        from . import paths
+        return [str(paths.cache_dir() / "server"), str(paths.cache_dir() / "server-covers")]
+
+    def _servers_shown(self):
+        n = 0
+        for d in self._server_folders():
+            try:
+                n += sum(e.stat().st_size for e in os.scandir(d) if e.is_file())
+            except OSError:
+                pass
+        b = self._server_buttons[0]
+        b.setText(f"Empty what's kept ({n / 1e9:.1f} GB)" if n >= 1e8 else f"Empty what's kept ({n / 1e6:.0f} MB)" if n else "Empty what's kept")
+        b.setEnabled(n > 0)
+        b.setToolTip("The servers' songs and pictures kept on this PC; nothing on a server changes")
+
+    def _empty_servers(self):
+        m = self.w._music
+        if m is not None and m.server_cache is not None:
+            m.server_cache.clear()
+        for d in self._server_folders():
+            try:
+                for e in os.scandir(d):
+                    try:
+                        os.remove(e.path)
+                    except OSError:
+                        pass          # the song playing stays
+            except OSError:
+                pass
+        self._servers_shown()
 
     def _discover_shown(self):
         m = self.w._music

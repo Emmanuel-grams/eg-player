@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen,
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen,
                            QPixmap)
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QPushButton, QSlider, QVBoxLayout, QWidget)
@@ -237,8 +237,6 @@ class MovieControls(QWidget):
         self._drag = ""
         self._press: QPointF | None = None
         self.preview = SeekPreview(self)
-        fams = set(QFontDatabase.families())
-        self._family = "Segoe UI Variable Display" if "Segoe UI Variable Display" in fams else "Segoe UI"
         self._spots: dict[str, QWidget] = {}
         for name in ("play", "back", "forward", "previous", "next", "volume", "slider", "bar", "speed", "chapters", "queue", "enhance",
                      "tracks", "saver", "mini", "full", "exit"):
@@ -501,6 +499,10 @@ class MovieControls(QWidget):
         out["exit"] = QRectF(34 * u, 30 * u, s, s)
         return out
 
+    def drag_at(self, p) -> bool:
+        """Whether a point may move the window (the top of the picture, with Lyrelight's row hidden): not on a button"""
+        return self.compact or not (self._alpha > 0.15 and self._hit(QPointF(p)))
+
     def _hit(self, p: QPointF) -> str:
         for name, r in self._buttons().items():
             if r.width() > 4 and r.contains(p):
@@ -512,10 +514,7 @@ class MovieControls(QWidget):
 
     # ---------------------------------------------------------------- drawing
     def _font(self, px: float, weight=QFont.Normal) -> QFont:
-        f = QFont(self._family)
-        f.setPixelSize(max(9, int(px)))
-        f.setWeight(weight)
-        return f
+        return theme.ui_font(max(9, int(px)), weight)
 
     def paintEvent(self, _e):
         if not self.active:

@@ -12,7 +12,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, 
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QApplication, QWidget
 
-from . import sources
+from . import sources, theme
 from .flash import FlashGuard
 from .glow import Glow
 
@@ -870,9 +870,9 @@ class ViewerOverlay(QWidget):
         self._osd_timer = QTimer(self, singleShot=True, timeout=self.update)
         self.mono = QFont("Consolas")
         self.mono.setPixelSize(12)
-        self.ui = QFont("Segoe UI")
+        self.ui = theme.ui_font()
         self.ui.setPixelSize(13)
-        self.big = QFont("Segoe UI")
+        self.big = theme.ui_font()
         self.big.setPixelSize(22)
         self.big.setWeight(QFont.DemiBold)
         viewer.viewChanged.connect(self._on_view)

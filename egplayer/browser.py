@@ -127,11 +127,11 @@ class VideoDelegate(QStyledItemDelegate):
     def __init__(self, view):
         super().__init__(view)
         self.view = view
-        self._name_font = QFont("Segoe UI")
+        self._name_font = theme.ui_font()
         self._name_font.setPixelSize(13)
-        self._dim_font = QFont("Segoe UI")
+        self._dim_font = theme.ui_font()
         self._dim_font.setPixelSize(12)
-        self._badge_font = QFont("Segoe UI")
+        self._badge_font = theme.ui_font()
         self._badge_font.setPixelSize(11)
         self._badge_font.setWeight(QFont.DemiBold)
         self._glyph_font = theme.icon_font(26)

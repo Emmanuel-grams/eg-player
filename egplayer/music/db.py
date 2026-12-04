@@ -9,7 +9,7 @@ import re
 import sqlite3
 import time
 
-from . import alike
+from . import alike, books
 from .tags import LOSSLESS, Song, fold, sort_key, split_artists
 
 VERSION = 1
@@ -71,6 +71,12 @@ CREATE TABLE IF NOT EXISTS analysis(path TEXT, sub INTEGER, ver INTEGER, duratio
 CREATE INDEX IF NOT EXISTS credits_key ON credits(key);
 CREATE TABLE IF NOT EXISTS remaster(path TEXT, sub INTEGER, ver INTEGER, duration REAL, data TEXT, at REAL, PRIMARY KEY(path, sub));
 CREATE INDEX IF NOT EXISTS credits_song ON credits(song_id);
+CREATE TABLE IF NOT EXISTS books(path TEXT, sub INTEGER, folder TEXT, mtime REAL, size INTEGER, title TEXT, author TEXT, book TEXT, reader TEXT,
+  genre TEXT, part INTEGER, disc INTEGER, duration REAL, year INTEGER, begin REAL, finish REAL, codec TEXT, rate INTEGER, bits INTEGER, channels INTEGER,
+  bitrate INTEGER, added REAL, PRIMARY KEY(path, sub));
+CREATE TABLE IF NOT EXISTS book_places(key TEXT PRIMARY KEY, path TEXT, sub INTEGER, pos REAL, at REAL, speed REAL DEFAULT 1, done INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS book_marks(folder TEXT PRIMARY KEY, book INTEGER);
+CREATE TABLE IF NOT EXISTS book_chapters(path TEXT PRIMARY KEY, mtime REAL, data TEXT);
 """
 
 COLUMNS = ("id", "path", "sub", "title", "artist", "album_id", "disc", "track", "duration", "begin", "finish", "codec", "rate", "bits", "channels",
@@ -233,9 +239,13 @@ class Library:
         self.file = str(file)
         self.least, self.share, self.small = float(least or 0), float(share or 0), int(small or 0)
         self.db = self._open()
+        r = self.db.execute("SELECT v FROM meta WHERE k='book_rules'").fetchone()
+        self.book_rules, self._marks = books.read_rules(r[0] if r else ""), None
         try:
             self._keep_rules()
             self._read_anew()
+            if not r:   # a library from before audiobooks: what's a book in it is read again, once
+                self.set_book_rules(self.book_rules, True)
         except sqlite3.OperationalError:  # the scanner has it just now: next time
             pass
 
@@ -379,6 +389,10 @@ class Library:
     def put(self, songs: list[Song], mtime: float, size: int, now: float, cache: dict, whole: bool = False, inside: bool = False):
         """whole: found on a scan of the whole PC, not in a folder of music. inside: in a program, a game or Windows."""
         for s in songs:
+            if self.is_book(s):
+                self._put_book(s, mtime, size, now)
+                continue
+            self.db.execute("DELETE FROM books WHERE path=? AND sub=?", (s.path, s.sub))
             sound = whole and not s.album and not s.sub and (0 < s.duration < SHORT or inside and not (s.artist and s.duration))
             old = self.db.execute("SELECT id, rating, fav, plays, last, added FROM songs WHERE path=? AND sub=?", (s.path, s.sub)).fetchone()
             kept = old[1:] if old else self.db.execute("SELECT rating, fav, plays, last, added FROM kept WHERE path=? AND sub=?", (s.path, s.sub)).fetchone()
@@ -420,14 +434,150 @@ class Library:
             self.db.execute("DELETE FROM credits WHERE song_id=?", (sid,))
         self.db.execute("DELETE FROM songs WHERE path=?", (path,))
         self.db.execute("DELETE FROM files WHERE path=?", (path,))
+        self.db.execute("DELETE FROM books WHERE path=?", (path,))
+        self.db.execute("DELETE FROM book_chapters WHERE path=?", (path,))
+
+    # ------------------------------------------------------------------ audiobooks (books.py): kept apart from the songs
+    def is_book(self, s: Song) -> bool:
+        if self._marks is None:
+            self._marks = books.marks(self.db)
+        return books.is_book(s, self.book_rules, self._marks)
+
+    def _put_book(self, s: Song, mtime: float, size: int, now: float):
+        """A part of an audiobook: out of the songs (what was done with it as a song is kept, for if it goes back), into the books"""
+        c = self.db
+        old = c.execute("SELECT id FROM songs WHERE path=? AND sub=?", (s.path, s.sub)).fetchone()
+        if old:
+            c.execute("INSERT OR REPLACE INTO kept SELECT path, sub, rating, fav, plays, last, added FROM songs WHERE id=? "
+                      "AND (rating>0 OR fav>0 OR plays>0)", (old[0],))
+            for table, col in (("song_artists", "song_id"), ("song_genres", "song_id"), ("credits", "song_id"), ("songs", "id")):
+                c.execute(f"DELETE FROM {table} WHERE {col}=?", (old[0],))
+        was = c.execute("SELECT added FROM books WHERE path=? AND sub=?", (s.path, s.sub)).fetchone()
+        author = s.albumartist or s.artist or ""
+        c.execute("INSERT OR REPLACE INTO books VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (s.path, s.sub, os.path.dirname(s.path), mtime, size, s.title, author, s.album, s.composer if s.composer != author else "",
+                   "; ".join(s.genres), s.track, s.disc, s.duration, s.year, s.begin, s.end, s.codec, s.rate, s.bits, s.channels, s.bitrate, was[0] if was else now))
+
+    def drop_books(self, path: str, keep: list[int]):
+        """The parts of a file that aren't among `keep` any more (its CUE sheet changed)"""
+        for (sub,) in self.db.execute("SELECT sub FROM books WHERE path=?", (path,)).fetchall():
+            if sub not in keep:
+                self.db.execute("DELETE FROM books WHERE path=? AND sub=?", (path, sub))
+
+    def set_book_rules(self, rules: dict, first: bool = False) -> int:
+        """New rules for what's an audiobook. What they make a book, or not one any more, is read again on the next scan: how many files."""
+        old, self.book_rules = self.book_rules, dict(rules)
+        c = self.db
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            c.execute("INSERT OR REPLACE INTO meta VALUES('book_rules', ?)", (books.rules_text(self.book_rules),))
+            n = 0
+            if first or any(old.get(k) != self.book_rules.get(k) for k, _t, _on in books.RULES):
+                n = self._restate_books()
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        return n
+
+    def set_book_mark(self, folder: str, book: bool | None) -> int:
+        """A folder's files as audiobooks (True), as music (False), or as the rules say (None); read again on the next scan"""
+        c = self.db
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            books.mark(c, folder, book)
+            self._marks = None
+            n = self._restate_books()
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        return n
+
+    def _restate_books(self) -> int:
+        """Files the rules and marks now say otherwise of than where they are: read again on the next scan"""
+        from types import SimpleNamespace as NS
+        self._marks = books.marks(self.db)
+        wrong = set()
+        for p, g in self.db.execute("SELECT path, genre FROM songs"):
+            if books.is_book(NS(path=p, genres=[x for x in (g or "").split("; ") if x]), self.book_rules, self._marks):
+                wrong.add(p)
+        for p, g in self.db.execute("SELECT path, genre FROM books"):
+            if not books.is_book(NS(path=p, genres=[x for x in (g or "").split("; ") if x]), self.book_rules, self._marks):
+                wrong.add(p)
+        for p in wrong:
+            self.db.execute("UPDATE files SET mtime = -1 WHERE path=?", (p,))
+        return len(wrong)
+
+    def book_list(self) -> list[books.Book]:
+        return books.books(self.db)
+
+    def book_chapters(self, path: str) -> list[tuple[float, float, str]] | None:
+        """The chapters kept for a file of a book, None if they haven't been looked for since it changed"""
+        r = self.db.execute("SELECT c.data FROM book_chapters c JOIN books b ON b.path = c.path AND b.sub = 0 "
+                            "WHERE c.path=? COLLATE NOCASE AND c.mtime = b.mtime", (path,)).fetchone()
+        if not r:
+            return None
+        try:
+            return [(float(a), float(b), str(t)) for a, b, t in json.loads(r[0])]
+        except (ValueError, TypeError):
+            return None
+
+    def set_book_chapters(self, path: str, found: list[tuple[float, float, str]]):
+        r = self.db.execute("SELECT mtime, path FROM books WHERE path=? COLLATE NOCASE AND sub=0", (path,)).fetchone()
+        if r:
+            self.db.execute("INSERT OR REPLACE INTO book_chapters VALUES(?,?,?)", (r[1], r[0], json.dumps(found)))
+
+    def book_rows(self, book: books.Book) -> list[Row]:
+        """A book as the player plays it: a row for each file, or for each chapter of a file that names them (their sub: -1, -2…).
+        Their id is -1: they're no songs, and aren't counted as played."""
+        out = []
+        for p in book.parts:
+            ch = self.book_chapters(p.path) if not p.sub else None
+            if ch:
+                out += [self._book_row(p.path, -(i + 1), book, t, a, b) for i, (a, b, t) in enumerate(ch)]
+            else:
+                out.append(self._book_row(p.path, p.sub, book, p.title, p.begin, p.finish, p.duration))
+        return [r for r in out if r is not None]
+
+    def _book_row(self, path: str, sub: int, book: books.Book | None, title: str, begin: float, finish: float, duration: float = 0.0) -> Row | None:
+        r = self.db.execute("SELECT title, author, book, reader, part, disc, duration, year, codec, rate, bits, channels, bitrate FROM books "
+                            "WHERE path=? COLLATE NOCASE AND sub=?", (path, max(0, sub))).fetchone()
+        if not r:
+            return None
+        v = {k: None for k in Row.__slots__}
+        whole = finish - begin if finish > begin else duration or r[6] or 0
+        v.update(id=-1, path=path, sub=sub, title=title or r[0], artist=r[1] or "", album_id=0, disc=r[5] or 0, track=(-sub if sub < 0 else r[4]) or 0,
+                 duration=whole, begin=begin or 0.0, finish=finish or 0.0, codec=r[8], rate=r[9], bits=r[10], channels=r[11], bitrate=r[12],
+                 lossless=int((r[8] or "") in LOSSLESS), year=r[7] or 0, genre="Audiobook", composer=r[3] or "", rating=0, fav=0, plays=0, last=0,
+                 added=0, lyrics=0, album=(book.title if book else r[2]) or r[0] or "", album_artist=r[1] or "", cover="", color="", grouped=0)
+        return Row([v[k] for k in Row.__slots__])
+
+    def book_row(self, path: str, sub: int) -> Row | None:
+        """A part of a book by where it is (for the queue of the last time)"""
+        if sub < 0:
+            ch = self.book_chapters(path) or []
+            if -sub > len(ch):
+                return None
+            a, b, t = ch[-sub - 1]
+            return self._book_row(path, sub, None, t, a, b)
+        r = self.db.execute("SELECT title, begin, finish FROM books WHERE path=? COLLATE NOCASE AND sub=?", (path, sub)).fetchone()
+        return self._book_row(path, sub, None, r[0], r[1] or 0.0, r[2] or 0.0) if r else None
+
+    def book_of(self, path: str, sub: int) -> str:
+        """The key of the book a file is part of, "" if it's none"""
+        r = self.db.execute("SELECT author, book FROM books WHERE path=? COLLATE NOCASE AND sub=?", (path, max(0, sub))).fetchone()
+        return books.key_of(r[0] or "", r[1] or "", path) if r else ""
 
     # ------------------------------------------------------------------ changed by Lyrelight itself: the tag editor
     def moved(self, old: str, new: str):
         """A file has a new name: its plays, rating, playlists, notes and waveform go with it."""
-        for table in ("songs", "files", "kept", "held", "playlist_songs", "plays", "waves", "facts", "notes", "analysis", "remaster"):
+        for table in ("songs", "files", "kept", "held", "playlist_songs", "plays", "waves", "facts", "notes", "analysis", "remaster", "books",
+                      "book_chapters", "book_places"):
             self.db.execute(f"UPDATE OR REPLACE {table} SET path=? WHERE path=?", (new, old))
         self._held = None
         self.db.execute("UPDATE songs SET folder=? WHERE path=?", (os.path.dirname(new), new))
+        self.db.execute("UPDATE books SET folder=? WHERE path=?", (os.path.dirname(new), new))
 
     def retag(self, read: dict[str, Song], covers: str = "") -> list[int]:
         """Files' tags, read again (path: Song, from tags.read), put in now without waiting for a scan; what the listener did with them
@@ -632,7 +782,7 @@ class Library:
 
     def reread_short(self):
         """The files that had nothing long enough in them are read again on the next scan: there may be less to leave out now."""
-        self.db.execute("DELETE FROM files WHERE path NOT IN (SELECT path FROM songs)")
+        self.db.execute("DELETE FROM files WHERE path NOT IN (SELECT path FROM songs) AND path NOT IN (SELECT path FROM books)")
 
     # ------------------------------------------------------------------ read by the window
     @staticmethod
@@ -657,8 +807,9 @@ class Library:
         return out
 
     def by_path(self, path: str, sub: int = 0) -> Row | None:
-        r = self.db.execute(_SELECT + "WHERE s.path=? COLLATE NOCASE AND s.sub=?", (path, sub)).fetchone()
-        return Row(r) if r else None
+        """A song, or a part of an audiobook"""
+        r = self.db.execute(_SELECT + "WHERE s.path=? COLLATE NOCASE AND s.sub=?", (path, sub)).fetchone() if sub >= 0 else None
+        return Row(r) if r else self.book_row(path, sub)
 
     def albums(self, search: str = "", order: str = "added", where: str = "", args=()) -> list[tuple]:
         """(id, title, artist, year, cover, count, duration, genre, color)"""

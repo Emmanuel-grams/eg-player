@@ -1,0 +1,42 @@
+MilkDrop (the Visuals window) uses the following.
+
+  projectM 4.1.8 (projectM-4.dll)                                https://github.com/projectM-visualizer/projectm
+      Copyright (C) 2003-2019 projectM Team (its AUTHORS.txt). GNU Lesser General Public License 2.1 (licenses\projectM-LGPL-2.1.txt).
+      Lyrelight's copy is the 4.1.8 release, unchanged, compiled as its own DLL so it can be replaced: its source is in
+      licenses\source\libprojectM-4.1.8.tar.gz (SHA-256 f72135e8b8e5fd807f908537255b41ac7ba4830309265e830cb756535487239e).
+      Lyrelight's additions in the same DLL (shell\egprojectm.cpp in Lyrelight's source) are under Lyrelight's own licence.
+      Inside projectM, each under its own licence:
+        projectm-eval     Copyright (c) 2023 the projectM Team; MIT License (licenses\projectm-eval.txt)
+        HLSLParser        Copyright (c) 2013-2014 Unknown Worlds Entertainment, Inc.; MIT License (licenses\hlslparser.txt)
+        GLM               Copyright (c) 2005 G-Truc Creation; MIT License (below)
+        SOIL2             https://github.com/SpartanJ/SOIL2 - its files say, file by file: stb_image public domain, image_DXT
+                          public domain, image_helper MIT, etc1_utils Copyright 2009 Google Inc. under the Apache License 2.0
+                          (licenses\Apache-2.0.txt)
+  GLEW 2.3.1 (inside projectM-4.dll)                             https://github.com/nigels-com/glew
+      Modified BSD License, with parts under the MIT License (Mesa) and the Khronos License (licenses\GLEW.txt).
+
+The presets and textures (bin\milkdrop) have no licence: see bin\milkdrop\PRESETS.txt.
+
+GLM's licence:
+
+The MIT License
+
+Copyright (c) 2005 - G-Truc Creation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.

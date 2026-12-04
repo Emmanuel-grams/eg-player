@@ -56,6 +56,67 @@ ICONS = {
 
 _icon_family: list[str] | None = None
 
+# The type: EG Tessel, the EG apps' own typeface (assets\fonts, or as installed on this PC); Segoe UI where it's missing
+UI = "EG Tessel"
+UI_FALLBACK = "Segoe UI"
+UI_STYLES = ("Light", "Regular", "Medium", "SemiBold", "Bold", "Italic")    # the weights Lyrelight draws with
+_ui_family: str | None = None
+
+
+def ui_family() -> str:
+    """EG Tessel once it's loaded (from the fonts folder in assets, a few milliseconds, or installed in Windows), else Segoe UI"""
+    global _ui_family
+    if _ui_family is None:
+        from . import paths
+        d = paths.assets_dir() / "fonts"
+        for n in UI_STYLES:
+            f = d / f"EGTessel-{n}.ttf"
+            if f.exists():
+                QFontDatabase.addApplicationFont(str(f))
+        _ui_family = UI if UI in QFontDatabase.families() else UI_FALLBACK
+    return _ui_family
+
+
+# Windows gives Qt a font of its own, Segoe UI, for some kinds of widget: lists, trees and tables (the music sidebar),
+# menus, tooltips, the status bar, message boxes. Qt keeps those apart from the app's font and puts them back each time a
+# style sheet is set, so they're given EG Tessel by name, after it. Their sizes stay as Windows has them. The other names
+# are kinds Qt can be given a font for on other versions: left alone unless they come with one of their own.
+# EG Tessel's line is 2 px shorter than Segoe UI's (14 against 16 at 12 px), so the rows of lists, trees, menus and
+# tooltips have 1 px more padding above and below than they had: each is as tall as before.
+WINDOWS_FONT_KINDS = ("QAbstractItemView", "QMenu", "QMenuBar", "QTipLabel", "QStatusBar", "QMessageBox", "QDockWidgetTitle",
+                      "QMdiSubWindowTitleBar", "QMenuItem", "QListView", "QHeaderView", "QComboMenuItem", "QComboLineEdit",
+                      "QLabel", "QPushButton", "QCheckBox", "QRadioButton", "QToolButton")
+
+
+def keep_fonts(app: QApplication | None = None) -> None:
+    """EG Tessel for the kinds of widget Windows gives a font of their own (see WINDOWS_FONT_KINDS)"""
+    app = app or QApplication.instance()
+    if app is None:
+        return
+    want = app.font().families()
+    for kind in WINDOWS_FONT_KINDS:
+        have = QApplication.font(kind)
+        if have.families() != want:
+            f = QFont(have)
+            f.setFamilies(want)
+            if ui_family() == UI:
+                f.setFeature(QFont.Tag("tnum"), 1)
+            app.setFont(f, kind)
+
+
+def ui_font(size: float = 0, weight=None) -> QFont:
+    """The interface's typeface (with Segoe UI behind it for letters it hasn't), its figures all one width so times and counts
+    don't shift as they change; size in pixels, or the app's own size if 0"""
+    f = QFont(QApplication.font()) if QApplication.instance() is not None else QFont()
+    f.setFamilies([ui_family(), UI_FALLBACK])
+    if ui_family() == UI:
+        f.setFeature(QFont.Tag("tnum"), 1)
+    if size:
+        f.setPixelSize(max(6, round(size)))
+    if weight is not None:
+        f.setWeight(weight)
+    return f
+
 
 def icon_families() -> list[str]:
     global _icon_family
@@ -238,10 +299,13 @@ def apply_theme(app: QApplication) -> None:
         pal.setColor(QPalette.Disabled, role, c(DISABLED))
     app.setPalette(pal)
     f = app.font()
-    f.setFamily("Segoe UI")
+    f.setFamilies([ui_family(), UI_FALLBACK])
+    if ui_family() == UI:
+        f.setFeature(QFont.Tag("tnum"), 1)       # figures one width, as Segoe UI's are
     f.setPointSizeF(9.0)
     app.setFont(f)
     app.setStyleSheet(stylesheet())
+    keep_fonts(app)                              # after the style sheet, which brings Windows' own fonts back
     for w in app.topLevelWidgets():
         if w.isVisible():
             frame(w)
@@ -279,12 +343,13 @@ def _base() -> str:
     return f"""
 QMainWindow, QDialog {{ background: {BG}; }}
 QWidget {{ color: {TEXT}; }}
-QToolTip {{ background: {PANEL_2}; color: {TEXT}; border: none; padding: 5px 8px; }}
+QWidget:disabled {{ color: {DISABLED}; }}
+QToolTip {{ background: {PANEL_2}; color: {TEXT}; border: none; padding: 6px 8px; }}
 QMenuBar {{ background: {BG}; border-bottom: 1px solid {LINE}; }}
-QMenuBar::item {{ padding: 4px 10px; background: transparent; border-radius: 5px; }}
+QMenuBar::item {{ padding: 5px 10px; background: transparent; border-radius: 5px; }}
 QMenuBar::item:selected {{ background: {PANEL_2}; }}
 QMenu {{ background: {PANEL_2}; border: none; padding: 5px; }}
-QMenu::item {{ padding: 6px 28px 6px 26px; border-radius: 5px; margin: 0 1px; }}
+QMenu::item {{ padding: 7px 28px 7px 26px; border-radius: 5px; margin: 0 1px; }}
 QMenu::item:selected {{ background: {SOFT}; color: {TEXT}; }}
 QMenu::item:disabled {{ color: {DISABLED}; }}
 QMenu::separator {{ height: 1px; background: {TRACK}; margin: 5px 6px; }}
@@ -299,9 +364,11 @@ QPushButton:hover {{ border-color: {BORDER_HOVER}; }}
 QPushButton:pressed {{ background: {PRESSED}; }}
 QPushButton:focus {{ border: 2px solid #f4f4f6; padding: 4px 13px; }}
 QCheckBox:focus, QRadioButton:focus {{ color: #ffffff; text-decoration: underline; }}
-QPushButton:default, QPushButton[accent="true"] {{ background: {ACCENT}; color: {ON_ACCENT}; border: 1px solid {ACCENT}; font-weight: 600; }}
+QPushButton:default, QPushButton[accent="true"] {{ background: {ACCENT}; color: {ON_ACCENT}; border: 1px solid {ACCENT}; }}
+QPushButton[accent="true"] {{ font-weight: 600; }}
 QPushButton:default:focus, QPushButton[accent="true"]:focus {{ border: 2px solid #ffffff; }}
 QPushButton:disabled {{ color: {DISABLED}; }}
+QPushButton:default:disabled, QPushButton[accent="true"]:disabled {{ background: {PANEL_2}; color: {DISABLED}; border-color: {BORDER}; }}
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit {{
     background: {FIELD}; border: 1px solid {BORDER}; border-radius: 6px; padding: 3px 7px;
     selection-background-color: {ACCENT}; selection-color: {ON_ACCENT};
@@ -349,7 +416,7 @@ QScrollBar::handle:hover, QScrollBar::handle:pressed {{ background: rgba(216, 21
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 QListWidget {{ background: {FIELD}; border: none; outline: none; }}
-QListWidget::item {{ border-radius: 5px; padding: 4px; color: {TEXT}; }}
+QListWidget::item {{ border-radius: 5px; padding: 5px 4px; color: {TEXT}; }}
 QListWidget::item:hover {{ background: {PANEL_2}; }}
 QListWidget::item:selected {{ background: {SOFT}; color: {TEXT}; }}
 QProgressBar {{ background: {FIELD}; border: 1px solid {BORDER}; border-radius: 6px; text-align: center; height: 18px; }}
@@ -375,12 +442,13 @@ QTabBar#pageTabs::tab {{ background: transparent; color: {TEXT_DIM}; padding: 7p
     border-bottom: 2px solid transparent; font-weight: 600; margin: 4px 1px 0 1px; border-top-left-radius: 6px;
     border-top-right-radius: 6px; }}
 QTabBar#pageTabs::tab:first {{ margin-left: 46px; }}
+QLabel#appName {{ color: {TEXT}; font-size: 14px; font-weight: 600; background: transparent; }}
 QTabBar#pageTabs::tab:hover {{ color: {TEXT}; background: {PANEL}; }}
 QTabBar#pageTabs::tab:selected {{ color: {TEXT}; }}
 QWidget#browserSide {{ background: {PANEL}; border-right: 1px solid {LINE}; }}
 QTreeWidget#browserTree {{ background: transparent; border: none; outline: none; show-decoration-selected: 0; }}
 QTreeWidget#eqTree {{ background: {FIELD}; border: 1px solid {BORDER}; border-radius: 6px; outline: none; show-decoration-selected: 0; }}
-QTreeWidget#browserTree::item, QTreeWidget#eqTree::item {{ padding: 4px 2px; }}
+QTreeWidget#browserTree::item, QTreeWidget#eqTree::item {{ padding: 5px 2px; }}
 QTreeWidget#browserTree::item, QTreeWidget#browserTree::item:hover, QTreeWidget#browserTree::item:selected {{
     background: transparent; border: none; }}
 QTreeWidget#browserTree::item:selected {{ color: {ACCENT}; }}
@@ -411,7 +479,7 @@ QPushButton#skipButton:hover {{ background: #ffffff; color: #111111; }}
 QListWidget#queueList, QListWidget#tracksList {{ background: transparent; }}
 QListWidget#queueList::item, QListWidget#queueList::item:selected, QListWidget#queueList::item:hover {{ background: transparent; border: none; padding: 0; }}
 QFrame#tracksPanel {{ background: rgba(16, 16, 18, 240); border: 1px solid #3a3a40; border-radius: 10px; }}
-QListWidget#tracksList::item {{ padding: 6px 8px; font-size: 13px; }}
+QListWidget#tracksList::item {{ padding: 7px 8px; font-size: 13px; }}
 QListWidget#tracksList::item:selected {{ background: transparent; border: none; color: {TEXT}; }}
 QPushButton#movieToggle:checked {{ background: {SOFT}; color: {ACCENT}; border-color: {ACCENT}; }}
 QToolButton#captionBadge {{ color: {ACCENT}; padding: 1px 6px; }}
@@ -419,7 +487,7 @@ QPushButton#linkButton {{ background: transparent; border: none; color: {ACCENT_
 QPushButton#linkButton:hover {{ color: #7ab0ff; }}
 QPushButton#linkButton:focus {{ border: 2px solid #f4f4f6; padding: 2px; }}
 QListWidget#accessPages {{ background: {PANEL}; border: none; font-size: 13px; padding: 2px 0; }}
-QListWidget#accessPages::item {{ padding: 8px 12px; margin: 1px 6px 1px 4px; border-radius: 6px; }}
+QListWidget#accessPages::item {{ padding: 9px 12px 8px 12px; margin: 1px 6px 1px 4px; border-radius: 6px; }}
 QListWidget#accessPages::item:selected {{ background: {SOFT}; color: {TEXT}; }}
 QWidget#settingsSide {{ background: {PANEL}; border-right: 1px solid {LINE}; }}
 QScrollArea#accessArea, QScrollArea#accessArea > QWidget > QWidget {{ background: transparent; }}
@@ -437,6 +505,7 @@ QPushButton:focus {{ padding: 3px 12px; }}
 QPushButton:default, QPushButton[accent="true"] {{ background: {ACCENT}; color: #000000; border: 2px solid {ACCENT}; }}
 QPushButton:default:focus, QPushButton[accent="true"]:focus {{ border: 3px solid #ffffff; }}
 QPushButton:disabled {{ color: #a0a0a0; border-color: #a0a0a0; }}
+QPushButton:default:disabled, QPushButton[accent="true"]:disabled {{ background: #000000; color: #a0a0a0; border: 2px solid #a0a0a0; }}
 QPushButton#segment {{ background: #000000; border: 2px solid #ffffff; padding: 4px 3px; }}
 QPushButton#segment:checked, QPushButton#movieToggle:checked {{ background: {ACCENT}; color: #000000; border: 2px solid {ACCENT}; font-weight: 700; }}
 QPushButton#segment:focus, QPushButton#segment:checked:focus {{ border: 3px solid #6ec6ff; padding: 3px 2px; }}

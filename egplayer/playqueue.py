@@ -110,10 +110,10 @@ class _Rows(QStyledItemDelegate):
     def __init__(self, panel):
         super().__init__(panel)
         self.panel = panel
-        self._name = QFont("Segoe UI")
+        self._name = theme.ui_font()
         self._name.setPixelSize(13)
         self._name.setWeight(QFont.DemiBold)
-        self._dim = QFont("Segoe UI")
+        self._dim = theme.ui_font()
         self._dim.setPixelSize(11)
 
     def sizeHint(self, opt, idx):

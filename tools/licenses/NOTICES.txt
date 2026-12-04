@@ -1,6 +1,13 @@
 Lyrelight is free software under the GNU General Public License, version 3 (LICENSE.txt in the program's folder).
 Its source: https://github.com/Emmanuel-grams/lyrelight
 
+EG Tessel (assets\fonts), the typeface Lyrelight is written in, is the EG apps' own, by Lyrelight's author.
+    Copyright (c) 2026 EG, with Reserved Font Name "EG Tessel".
+    SIL Open Font License, version 1.1 (assets\fonts\OFL.txt, and EG-Tessel-OFL.txt here), not Lyrelight's licence: it
+    may be used, changed and passed on, also with other software, but not sold by itself, and a changed version may not be
+    called EG Tessel. Lyrelight carries it unchanged. Text and pictures made with it aren't bound by its licence.
+    Source: the EG font family (its home isn't Lyrelight's source).
+
 It is made with, and comes with, the work of others:
 
 libmpv (bin\libmpv-2.dll)
@@ -48,6 +55,24 @@ Demucs, its htdemucs weights and demucs.cpp (bin\stems)
 Eigen (inside bin\stems\egstem*.exe)
     Mozilla Public License 2.0, with some code under the BSD and Apache 2.0 licences (Eigen.txt here).
     Source: https://gitlab.com/libeigen/eigen, commit dd8c71e62852b2fe429edb6682ac91fd1c578a26.
+
+projectM 4.1.8 and GLEW 2.3.1 (bin\projectm\projectM-4.dll, which draws MilkDrop in the Visuals window)
+    projectM: GNU Lesser General Public License, version 2.1; inside it projectm-eval and HLSLParser (MIT), GLM (MIT)
+    and SOIL2 (public domain, MIT and Apache 2.0, file by file). GLEW: Modified BSD, with parts under the MIT and
+    Khronos licences. The whole list: bin\projectm\LICENSES.txt; the licence texts are here.
+    projectM's source, the 4.1.8 release it was built from unchanged: source\libprojectM-4.1.8.tar.gz here.
+    The DLL can be replaced by your own build of projectM 4.1 with Lyrelight's additions (shell\egprojectm.cpp in
+    Lyrelight's source, under Lyrelight's licence).
+    Source: https://github.com/projectM-visualizer/projectm, https://github.com/nigels-com/glew
+
+MilkDrop presets and textures (bin\milkdrop)
+    Cream of the Crop (9,795 presets, chosen by Isosceles) and the Milkdrop Texture Pack, as projectM publishes them.
+    They have no licence: their makers almost never gave one, and each preset belongs to whoever made it. projectM
+    shares them as free to use and takes a preset out when its maker asks; Lyrelight does the same. Every file is
+    listed, with its maker where its name gives one, in bin\milkdrop\PRESETS.txt and in Lyrelight's source
+    (tools\milkdrop), where a maker's presets can be taken out of the next version.
+    Source: https://github.com/projectM-visualizer/presets-cream-of-the-crop,
+    https://github.com/projectM-visualizer/presets-milkdrop-texture-pack
 
 Steinberg ASIO SDK (two of its headers, inside bin\egaudio.dll, which is Lyrelight's own)
     Used under the GNU General Public License, version 3, one of the two licences Steinberg offers it under

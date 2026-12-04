@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QDialog, QFileDia
 
 import time
 
-from . import access, backup, captions, discs, fileassoc, fullscreen, motion, paths, power, saver, sources, theme, tray, updater
+from . import access, backup, captions, discs, fileassoc, fullscreen, motion, paths, power, saver, sources, theme, titlebar, tray, updater
 from .access import Access, Speaker
 from .backup_dialog import RestoreDialog
 from .browser import MediaBrowser, length_text
@@ -195,12 +195,20 @@ def _natural_key(s: str):
 
 class PageTabs(QTabBar):
     """The pages, after ☰ (every menu); at the right end, buttons for the screen saver and full screen, and on the Music page the
-    switch between its looks. The line under the current page slides to the next one."""
+    switch between its looks. The line under the current page slides to the next one. In place of Windows' title bar
+    (titlebar.Chrome), Lyrelight's name comes first and the window buttons have room kept for them at the right end; the
+    empty parts of the row move the window (drag_at)."""
 
-    LEAD = 46       # room for ☰: the style sheet leaves this much before the first tab
+    MENU = 46       # room for ☰: the style sheet leaves this much (and the name's) before the first tab
+    NAME_PAD, NAME_GAP = 16, 6      # the name: from the window's edge, and to ☰'s room
 
     def __init__(self):
         super().__init__()
+        self.lead = self.MENU       # before the first tab: ☰, and the name when it shows
+        self.caps = 0               # at the right end: the window buttons' room
+        self.name = QLabel(paths.APP_NAME, self)
+        self.name.setObjectName("appName")
+        self.name.hide()
         self.btn_menu = MenuButton()
         self.btn_menu.setParent(self)
         self.btn_settings, self.btn_saver, self.btn_full = CornerButton(SETTINGS), CornerButton(SAVER), CornerButton(FULL)
@@ -227,16 +235,16 @@ class PageTabs(QTabBar):
 
     def event(self, e):
         t = e.type()
-        if t in (QEvent.HoverEnter, QEvent.HoverMove) and e.position().x() < self.LEAD:     # by ☰: no tab lights up
+        if t in (QEvent.HoverEnter, QEvent.HoverMove) and e.position().x() < self.lead:     # by ☰: no tab lights up
             away = QPointF(-1, -1)
             return super().event(QHoverEvent(QEvent.HoverMove, away, away, away))
-        if t == QEvent.ToolTip and e.pos().x() < self.LEAD:
+        if t == QEvent.ToolTip and e.pos().x() < self.lead:
             QToolTip.hideText()
             return True
         return super().event(e)
 
     def mousePressEvent(self, e):
-        if e.position().x() < self.LEAD:      # beside ☰, not on the first tab
+        if e.position().x() < self.lead:      # beside ☰, not on the first tab
             e.ignore()
             return
         super().mousePressEvent(e)
@@ -247,7 +255,7 @@ class PageTabs(QTabBar):
             return QRectF()
         r = self.tabRect(i)
         thick = 3 if theme.HIGH else 2
-        left = r.left() + (self.LEAD if i == 0 else 1)
+        left = r.left() + (self.lead if i == 0 else 1)
         return QRectF(left, r.top() + r.height() - thick, r.left() + r.width() - 1 - left, thick)
 
     def paintEvent(self, e):
@@ -279,12 +287,36 @@ class PageTabs(QTabBar):
             return b
         return QRectF(a.x() + (b.x() - a.x()) * k, b.y(), a.width() + (b.width() - a.width()) * k, b.height())
 
+    def set_room(self, caps: int, name: bool):
+        """Room for the window buttons at the right end, and the name before ☰ (in place of Windows' title bar)"""
+        if caps == self.caps and name == self.name.isVisibleTo(self):
+            return
+        self.caps = caps
+        self.name.setVisible(name)
+        self.name.adjustSize()
+        lead = self.MENU + (self.NAME_PAD + self.name.width() + self.NAME_GAP if name else 0)
+        if lead != self.lead:
+            self.lead = lead
+            self.setStyleSheet(f"QTabBar#pageTabs::tab:first {{ margin-left: {lead}px; }}" if lead != self.MENU else "")
+        self.updateGeometry()
+        self._place()
+
+    def drag_at(self, p: QPoint) -> bool:
+        """Whether a point of the row moves the window: nothing there to click (the name is no button)"""
+        c = self.childAt(p)
+        if c is not None and c is not self.name:
+            return False
+        i = self.tabAt(p)
+        return i < 0 or (i == 0 and p.x() < self.lead)
+
     def _place(self):
+        self.name.adjustSize()
+        self.name.move(self.NAME_PAD, (self.height() - self.name.height()) // 2)
         m = self.btn_menu
         m.resize(m.sizeHint())
-        m.move((self.LEAD - m.width()) // 2, (self.height() - m.height()) // 2)
+        m.move(self.lead - self.MENU + (self.MENU - m.width()) // 2, (self.height() - m.height()) // 2)
         used = self.tabRect(self.count() - 1).right() if self.count() else 0
-        room = self.width() - used - 20
+        room = self.width() - used - 20 - self.caps
         s = self.switch
         if s is not None:
             s.adjustSize()
@@ -295,7 +327,7 @@ class PageTabs(QTabBar):
         words = sum(b.sizeHint().width() for b in all_) + 20
         for b in all_:      # without the words if there's no room for them
             b.set_small(words + looks > room)
-        x = self.width() - 8
+        x = self.width() - 8 - self.caps
         for b in (self.btn_full, self.btn_saver, self.btn_settings):
             b.resize(b.sizeHint())
             x -= b.width()
@@ -390,6 +422,9 @@ class MainWindow(QMainWindow):
         self.still = StillWatching()
         self._still_next = ""
         self.sleep = SleepTimer(self)
+        from .music.alarm import AlarmClock
+        self.alarms = AlarmClock(self.qs, self)          # rings with the music page, made then if it isn't yet
+        self.alarms.ring.connect(lambda a: self.music.ring(a))
         self._sleep_gain = 1.0
         self.dimmer = Dimmer(self)
         self.qstore = QueueStore()
@@ -480,6 +515,8 @@ class MainWindow(QMainWindow):
         self._borderless = fullscreen.Borderless(self, cl)
         self._mini = fullscreen.Mini(self)
         self._mini_was_full = False
+        self.chrome = titlebar.Chrome(self, self.tabs, self.qs, self._window_state,    # the row in place of the title bar
+                                      menu_opens=lambda: setattr(self.menu_keys, "armed", False))
 
         self.lbl_media = QLabel("")
         self.lbl_media.setProperty("dim", True)
@@ -529,6 +566,7 @@ class MainWindow(QMainWindow):
         self._build_actions()
         self.menu_keys = MenuKeys(self)
         self._connect()
+        self.chrome.refresh()       # before the size is restored: it's measured without Windows' title bar
         self._restore_ui()
         self.applier.apply_general()
         access.make_keyboard(self)
@@ -858,6 +896,13 @@ class MainWindow(QMainWindow):
         self._act("Dim the music", u(lambda p: p.player.set_dim(not p.player.dimmed)), "Ctrl+Shift+D")
         self._act("Check files for faults…", u(lambda p: p.show_deliver(check=True)), menu=m)
         self._act("Edit tags…", u(lambda p: p.show_tags()), "Ctrl+Shift+T", menu=m)
+        self._act("Convert…", u(lambda p: p.show_convert()), menu=m)
+        self._act("Copy to a phone or USB…", u(lambda p: p.show_carry()), menu=m)
+        self._act("Audio CD…", u(lambda p: p.show_cd()), menu=m)
+        self._act("Your own server…", u(lambda p: p.show_servers()), menu=m)
+        self._act("Audiobooks…", u(lambda p: p.show_books()), "Ctrl+Shift+B", menu=m)
+        self._act("Alarm clock…", u(lambda p: p.show_alarms()), menu=m)
+        self._act("Visuals…", u(lambda p: p.show_visuals()), "Ctrl+Shift+V", menu=m)
         self._act("Mini player for music", self._music_mini, "W", menu=m)
         self._act("Music in full screen", self._music_fullscreen, "F", menu=m)
         self._act("Shuffle", u(lambda p: p.player.set_shuffle(not p.player.queue.shuffle)), "Ctrl+Shift+H", menu=m)
@@ -1145,6 +1190,7 @@ class MainWindow(QMainWindow):
             from .music.page import LOOKS, MusicPage
             from .music.ui import Switch
             p = self._music = MusicPage(self.qs, self.eq, lambda: self.movie.hide_after, self)
+            p.alarms = self.alarms
             self._music_holder.layout().addWidget(p)
             s = self.tabs.switch = Switch(LOOKS, h=20)
             s.setParent(self.tabs)
@@ -1803,6 +1849,8 @@ class MainWindow(QMainWindow):
 
     def changeEvent(self, e):
         super().changeEvent(e)
+        if e.type() == QEvent.ThemeChange:            # Windows' settings changed: its own fonts may be back (theme.keep_fonts)
+            QTimer.singleShot(0, theme.keep_fonts)
         if e.type() == QEvent.WindowStateChange and hasattr(self, "_pos_timer"):
             self._update_awake()
             self._update_dim()
@@ -2351,14 +2399,35 @@ class MainWindow(QMainWindow):
             self.showFullScreen()
         else:
             self._borderless.enter()
+        self.chrome.refresh()
 
     def _exit_full(self, maximized: bool):
         if self._borderless.active:
             self._borderless.leave(maximized)
-        elif maximized:
-            self.showMaximized()
         else:
-            self.showNormal()
+            if QMainWindow.isFullScreen(self):      # exclusive: Qt gives the window its styles back as it leaves
+                self.showNormal()
+                self.chrome.refresh()
+            if maximized:
+                self.showMaximized()
+            else:
+                self.showNormal()
+        self.chrome.refresh()
+
+    def _window_state(self) -> str:
+        """For the top row in place of the title bar: the mini player ("mini"), full screen ("full") or neither ("window")"""
+        return "mini" if self._mini.active else "full" if self.isFullScreen() else "window"
+
+    def nativeEvent(self, kind, message):
+        chrome = getattr(self, "chrome", None)
+        if chrome is not None and chrome.framed:
+            r = chrome.native(int(message))
+            if r is not None:
+                return True, r
+        return super().nativeEvent(kind, message)
+
+    def set_windows_title_bar(self, on: bool):
+        self.chrome.set_windows_title_bar(on)
 
     def toggle_fullscreen(self):
         self.saver.left()
@@ -4311,6 +4380,7 @@ class MainWindow(QMainWindow):
             self._settings_dialog.close()
         if self._music is not None:
             self._music.shutdown()
+        self.alarms.shutdown()
         self.lists.save()
         self._step_timer.stop()
         self._place_timer.stop()

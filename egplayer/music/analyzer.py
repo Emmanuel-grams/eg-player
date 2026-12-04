@@ -482,6 +482,8 @@ class Analyzer(QWidget):
         self.btn_hold = QPushButton("Hold peaks")
         self.btn_freeze = QPushButton("Freeze")
         for b in (self.btn_hold, self.btn_freeze):
+            b.setObjectName("segment")             # on or off, as the theme shows it
+            b.setMinimumWidth(b.fontMetrics().horizontalAdvance(b.text()) + 28)
             b.setCheckable(True)
             b.setAutoDefault(False)
             low.addWidget(b)

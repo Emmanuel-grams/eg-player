@@ -45,6 +45,14 @@ def outside_row(screen: QRect, others: list[QRect]) -> QMargins:
     return QMargins(0, 0, 0, 1)
 
 
+def _restyle(window) -> None:
+    """Lyrelight's top row in place of Windows' title bar (titlebar.Chrome) gives the window the styles of its new state:
+    after the flags have changed, before it's maximized again"""
+    chrome = getattr(window, "chrome", None)
+    if chrome is not None:
+        chrome.refresh()
+
+
 def set_topmost(hwnd: int, on: bool) -> None:
     """Above the other windows, without making it the active one."""
     u = ctypes.windll.user32
@@ -73,6 +81,7 @@ class Mini:
             self._before = (normal, maxed, handle.flags(), w.geometry())
             self.active = True
             handle.setFlags(self._before[2] | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+            _restyle(w)
         area = (w.screen() or QGuiApplication.primaryScreen()).availableGeometry()
         w.setGeometry(area.right() - width - 20, area.bottom() - height - 20, width, height)
 
@@ -84,6 +93,7 @@ class Mini:
         self.active = False
         hwnd = int(w.winId())
         w.windowHandle().setFlags(flags)
+        _restyle(w)
         w.setGeometry(geometry)  # Qt has to know the size at once: it would give the larger layout its minimum size
         # -2: no longer above the others
         ctypes.windll.user32.SetWindowPos(wintypes.HWND(hwnd), wintypes.HWND(-2), r.left, r.top, r.right - r.left, r.bottom - r.top, 0x0030)
@@ -119,6 +129,7 @@ class Borderless:
         row = outside_row(area, [s.geometry() for s in QGuiApplication.screens() if s is not screen])
         self.layout.setContentsMargins(row)
         handle.setFlags(self._before[2] | Qt.FramelessWindowHint)  # the widget's own setWindowFlags would recreate the window
+        _restyle(w)
         w.setGeometry(area.marginsAdded(row))
         self._cover(hwnd)
         w.raise_()
@@ -145,6 +156,7 @@ class Borderless:
         self.active = False
         self.layout.setContentsMargins(0, 0, 0, 0)
         w.windowHandle().setFlags(flags)
+        _restyle(w)
         ctypes.windll.user32.SetWindowPos(wintypes.HWND(hwnd), None, r.left, r.top, r.right - r.left, r.bottom - r.top, 0x0034)
         if maxed if maximized is None else maximized:
             w.showMaximized()

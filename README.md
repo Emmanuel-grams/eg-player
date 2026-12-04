@@ -170,6 +170,12 @@ powershell -ExecutionPolicy Bypass -File setup.ps1 -InstallerTools  # venv, libm
 powershell -ExecutionPolicy Bypass -File build.ps1                  # just dist\Lyrelight\Lyrelight.exe
 ```
 
+Lyrelight is written in EG Tessel, the EG apps' own typeface, free under the SIL Open Font License 1.1 with "EG Tessel"
+as its Reserved Font Name. Its home is the *EG font family* project, not this source: `setup.ps1` and `build.ps1` copy
+its six styles and its `OFL.txt` from that folder beside this one (or the folder `EG_FONTS` names) into `assets\fonts`,
+and the installer carries them unchanged, with the licence also in `licenses\EG-Tessel-OFL.txt`. Only files that say
+they're under the OFL are copied, and never without `OFL.txt`. Without them, Lyrelight uses Segoe UI.
+
 A portable or source copy, with no installer, can add itself to *Open with* through
 **Tools → Add "Open with Lyrelight" to Explorer**. The menu hides that item in installed copies,
 because the installer already handles it.
@@ -430,6 +436,60 @@ reads files: they're changed only when you save in the tag editor, and never mov
   what was new to you; the songs, artists, albums and genres most played; by the hour, the day or the month; every play, to play
   again; and the year in review. It stays on this PC: nothing is sent to ListenBrainz, Last.fm or anyone. *Forget this…* takes a
   day, week, month or year out of it.
+- **Audio CDs** (*Music → Audio CD*): what's on the disc, played from the drive (each track is read into a file first, a few seconds
+  at the drive's full speed, the next while one plays), and copied to files in any format of the converter's. Copying reads every
+  part twice, with the drive's cache emptied between, and again where the two readings differ (*Settings → Music → Audio CDs*: off
+  reads once). Every drive reads a few samples early or late; its *read offset* is set there and taken back, so a copy is the disc
+  as it was made. Switched on in *Settings → Online*, a copy is compared with the copies other people made of the same disc in the
+  CUETools database (CTDB, public domain: only the disc's table of contents is sent), which also finds the disc's names; if it
+  matches them moved by some samples, Lyrelight says by how much and sets the offset with one click. AccurateRip isn't used: it
+  lets in only programs it has agreed to. Never decrypted (audio CDs have nothing to decrypt). Built and tested against a pretend
+  drive and a fake database: the PC this was made on has no CD drive.
+- **Convert** (*Music → Convert*, or right-click songs): songs into FLAC, Apple Lossless, WavPack, WAV, AIFF, MP3, AAC, Opus or Ogg
+  Vorbis, a few at a time, with tags and cover, named by a pattern. Lossless to lossless is exact, and each copy is checked against
+  what it came from, decoded, to the sample; where a format can't hold the samples as they are, the song is left out and the reason
+  given. *Split into files* (right-click songs of a CUE sheet) cuts them into files of their own, at their sample, so they join to
+  the whole again.
+  Originals are never changed, moved or removed.
+- **Audiobooks** (`Ctrl+Shift+B`): kept apart from the music, never among the songs, albums, shuffles, song radio or Surprise me.
+  An .m4b file, a song whose genre is Audiobook (in other languages too) or anything in a folder called Audiobooks is one, each
+  rule with an off switch in Settings; right-click songs to make a folder one, or not. Each book goes on where it was left, a few
+  seconds back (adjustable, or off), at a speed of its own (0.75 to 2×; the music keeps its own), chapter by chapter where its file
+  names chapters; back and forward by 30 seconds, a sleep timer, finished once its end has been heard.
+- **Time the lyrics by tapping** (right-click songs, or the lyrics' menu, where songs without lyrics have *Write and time the
+  lyrics*): the song plays and you press `Space` as each line
+  begins, or, with *Word by word*, as each word does, for lyrics that light up word by word. A tap counts a little early (the time
+  it takes to react: 0.15 s, adjustable); `Backspace` takes the last one back and plays from a little before it; a line moves by a
+  tenth of a second with the arrows; *Slower while timing* plays at 0.75×. What you tap is kept in Lyrelight, before any other
+  lyrics the song has, and can be saved beside the song as an .lrc file, with each word's time where they were tapped.
+- **Alarm clock** (*Music → Alarm clock*): music at a time, once or on chosen days, rising from silence over a few minutes, with
+  Snooze (9 minutes, adjustable) and Stop on a card. It rings while Lyrelight runs, in the notification area too, and can wake the
+  PC from sleep where Windows allows wake timers (off unless you switch it on). The **sleep timer** (the sound menu, or the
+  Audiobooks window) fades the music out and pauses it, after 15 minutes to 1½ hours or at the end of the song or chapter.
+- **Visuals** (`Ctrl+Shift+V`, *Music → Visuals*): pictures moved by the music, in a window or across the screen (`F11`). Lyrelight's
+  own Bars, Wave, Rings (around the cover) and Stereo, light on the processor and calmer with less motion (Accessibility); and **MilkDrop**,
+  drawn by projectM from 9,795 presets made by MilkDrop's users over twenty years (Cream of the Crop). `→` and `←` change the
+  preset, `K` keeps it, `Delete` hides it for good; it changes by itself every 20 seconds (5 seconds to 2 minutes, or never, in
+  Settings), choosing among kinds of preset if you like. It asks before it starts the first time, as some presets flash, and dims
+  flashing as the flash guard does unless you switch that off; a preset that fails is noted and never chosen again, and never
+  stops the music. The presets have no licence (see *Licence* below).
+- **Copy to a phone or USB** (*Music → Copy to a phone or USB*, or right-click songs): songs, liked songs and playlists onto a USB
+  drive, a memory card, a phone or any folder, as they are where it plays them (everything, a phone's usual formats, a car's, or MP3
+  only) and converted where it doesn't, lossless songs made smaller if you like, named by a pattern, the playlists as .m3u8 too.
+  Nothing is copied twice: a hidden record there says what each file came from. Every copy is checked: read back and compared byte
+  for byte, or, if it was converted, played through to its end. Only songs Lyrelight copied there are ever removed (when you ask),
+  never anything else; a file that's there and isn't in the record is never written over. Names keep to what FAT32 and phones
+  allow, and a file over 4 GB isn't put on a FAT32 drive. Phones that connect as MTP (most Android phones) are copied to by
+  Windows itself; nothing on a phone is replaced or removed. Tested with folders standing in for drives; untested on a phone: the
+  PC this was made on has none.
+- **Your own server** (*Music → Your own server*): the albums, artists and playlists on your Jellyfin or OpenSubsonic server
+  (Navidrome, Gonic, Airsonic…), searched and played with everything else here: the queue, the enhancements, the sound. Nothing is
+  asked of any server until you add one. Your password goes to the server once and isn't kept: the key it gives for it is, in
+  Windows' Credential Manager; an address that's plain http and not on your own network is warned about. Songs are fetched whole,
+  as they are on the server (never converted), before they play, the next while one plays; *Settings → Music → Your own server*
+  keeps up to 2 GB of them on this PC (1 to 50 GB, or only what's playing), the ones played longest ago going first. A song heard
+  to its half, or four minutes, is told to the server as played, as its own apps do (off in Settings); it isn't counted here.
+  Tested against fake servers: the PC this was made on has none to try.
 - **Liked songs:** a song with the heart (or *Favourite* on songs you right-click) is in an album of its own, *Liked songs*, first
   among the albums in the Library and in Studio, and among the albums to shuffle. It plays, searches and shuffles like any other album.
 - **The song in the bar:** a click on its title goes to it in the look you're in: its album opens with it chosen (its folder, if it
@@ -480,7 +540,8 @@ reads files: they're changed only when you save in the tag editor, and never mov
     changes with each song and beat. Controls go as in movie mode.
 - A video pauses the music; back on the Music tab it goes on. Opening songs from Explorer leads here.
 
-Not in it: lyrics from the web, scrobbling (ListenBrainz, Last.fm), CDs, podcasts. Ratings and playlists aren't part of the settings backup.
+Not in it: lyrics from the web, scrobbling (ListenBrainz, Last.fm), podcasts, Spotify and SoundCloud. Ratings and playlists aren't part
+of the settings backup.
 
 ### Tag editor
 
@@ -716,6 +777,15 @@ egplayer/
   music/monitor.py the monitor section; shell/egasio.h ASIO in the engine, with two headers of Steinberg's SDK in shell/asio
   music/shuffles.py every song, chosen albums or groups, Surprise me; shuffle_window.py the window to choose them in
   music/stems.py   stems: splitting songs (egstem, a process of its own), the stems kept, how they're mixed
+  music/cd.py      audio CDs: the table of contents, reading, secure copying, the CUETools database; cd_window.py its window
+  music/convert.py converting and splitting by CUE, checked to the sample; convert_window.py its window
+  music/books.py   audiobooks: what's one, places, chapters; book_player.py as they play; books_window.py their window
+  music/tapping.py lyrics timed by tapping, by line or by word; tap_window.py its window
+  music/alarm.py   the alarm clock and wake timers; alarm_window.py its window and the card while one rings
+  music/visuals.py Bars, Wave, Rings and Stereo; milkdrop.py MilkDrop through projectM; visuals_window.py the window
+  music/carry.py   copying to a USB drive, a memory card or a folder, checked, with its record; mtp.py phones;
+                   carry_window.py its window
+  music/servers.py Jellyfin and OpenSubsonic, the keys in Credential Manager, the songs fetched; server_window.py its window
   saver.py         the screen saver and the intro: the scene (OpenGL), the transition, when it starts
   infront.py       whether Lyrelight is the window in front on its monitor
   settings_dialog.py the settings window: every setting, with a search
@@ -764,6 +834,13 @@ tools/
   whisper-licenses.txt  licence notices of the speech engine, shipped with it
   build_egstem.ps1 compiles egstem twice (with AVX2, and for every processor) into bin\stems; setup.ps1 and build.ps1 run it
   stems-licenses.txt    licence notices of the stem separator and the Demucs weights, shipped with them
+  copy_fonts.ps1        EG Tessel's six styles and its OFL.txt into assets\fonts from the EG font family folder (not in the
+                        source), only if they're under the OFL 1.1; setup.ps1 and build.ps1 run it
+  build_projectm.ps1    compiles projectM 4.1.8, GLEW and shell/egprojectm.cpp into bin\projectm\projectM-4.dll (zig c++, no CMake);
+                        projectm_gen.py writes the files projectM's CMake would; setup.ps1 and build.ps1 run it
+  projectm-licenses.txt licence notices of projectM and GLEW, shipped with them
+  milkdrop_presets.py   puts bin\milkdrop together from the pinned preset packs, checked against milkdrop/manifest.tsv, less
+                        what milkdrop/removed.txt names; milkdrop/README.md says why (the presets have no licence)
 release.ps1        version → exe → installer → latest.json → GitHub Release
 ```
 
@@ -787,4 +864,12 @@ and FFmpeg ([BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds)), and us
 (LGPL) and mutagen (GPL 2 or later) for music tags. ASIO uses two headers of Steinberg's ASIO SDK, under its GPL 3 licence; ASIO is a
 trademark of Steinberg Media Technologies GmbH. Automatic captions use whisper.cpp, Silero VAD and OpenAI's Whisper models, all MIT
 ([notices](tools/whisper-licenses.txt)). Stems use Demucs and its htdemucs weights (Meta, MIT) and demucs.cpp (MIT), with Eigen
-(MPL 2.0) ([notices](tools/stems-licenses.txt)).
+(MPL 2.0) ([notices](tools/stems-licenses.txt)). MilkDrop is drawn by projectM 4.1.8 (LGPL 2.1, its source shipped with it) with
+GLEW (Modified BSD) ([notices](tools/projectm-licenses.txt)).
+
+**The MilkDrop presets and textures have no licence.** Cream of the Crop and the Milkdrop Texture Pack come as projectM publishes
+them; their makers almost never gave a licence, and each preset belongs to whoever made it. projectM shares them as free to use and
+takes a preset out when its maker asks, and Lyrelight does the same: every file is listed with its maker in
+[tools/milkdrop/manifest.tsv](tools/milkdrop/manifest.tsv), and anything named in
+[tools/milkdrop/removed.txt](tools/milkdrop/removed.txt) (a preset, a folder, or everything by someone) is left out of the next
+build ([how](tools/milkdrop/README.md)).

@@ -220,6 +220,7 @@ class MusicPlayer(QObject):
     waveChanged = Signal()
     settingsChanged = Signal(str)
     failed = Signal(str)             # something to tell
+    waiting = Signal(object)         # a song that begins once it can be read (a CD's track being read)
     ratingChanged = Signal()
     started = Signal()               # sound begins: anything else that plays should stop
     _lyrics_ready = Signal(int, object)
@@ -236,6 +237,7 @@ class MusicPlayer(QObject):
         self.playing = self.paused = False
         self.pos = self._shown = 0.0
         self.stop_after = False
+        self.fade = 1.0                  # the sleep timer's, and the alarm's: 0 … 1, times the volume
         self.lyrics = lyr.Lyrics()
         self.lyrics_note = ""
         self.state = eng.State()
@@ -296,6 +298,10 @@ class MusicPlayer(QObject):
         self.pitch = 0
         self.fx = enhance.Enhancements(qs, lambda: self.engine, self)
         self.remaster_for = None      # (path, sub) -> Remaster's processors for that song by strength: set by the music page
+        self.ready_for = None         # a song -> whether it can be read yet (no: a CD's track still being read), or None: always
+        self.heard_elsewhere = None   # a song not in the library (a server's) heard enough to count: told here, not counted
+        self._waiting = None          # (at, start, paused) of the song that waits for that
+        self._held = -1               # the next song, not given to the engine yet for that reason
         self.stems_for = None         # a song -> (its stems' file, how they're mixed) when it plays from them, or None: the same
         self.fx.changed.connect(self._on_fx)
         self._ir: dict[tuple, int] = {}      # impulse recordings the engine has: (id, file) -> rate
@@ -378,7 +384,17 @@ class MusicPlayer(QObject):
 
     def _vol(self) -> float:
         v = 0.0 if self._muted else self.volume if self.volume in (0.0, 1.0) else 10 ** (LOWEST * (1 - self.volume) ** 1.2 / 20)
+        v *= max(0.0, min(1.0, self.fade))
         return v * 10 ** (self.dim_db / 20) if self.dimmed and v else v
+
+    def set_fade(self, g: float):
+        """Turned down by the sleep timer as it ends, or up by the alarm as it begins (0 … 1); not saved"""
+        g = max(0.0, min(1.0, float(g)))
+        if abs(g - self.fade) < 1e-4:
+            return
+        self.fade = g
+        if self.engine is not None:
+            self.engine.volume(self._vol())
 
     def gain(self, row: Row, at: int = -1) -> float:
         """How a song is turned down or up, linear: to the level chosen (TARGETS), by itself or as part of its album."""
@@ -835,8 +851,8 @@ class MusicPlayer(QObject):
         later = next((r for r in rows[at:] if id(r) in left), None)
         return out, next((i for i, r in enumerate(out) if r is later), 0)
 
-    def play(self, rows: list[Row], at: int = 0, source: str = "", chosen=None):
-        """chosen: see choose()"""
+    def play(self, rows: list[Row], at: int = 0, source: str = "", chosen=None, start: float = 0.0):
+        """chosen: see choose(). start: seconds into the song at `at` (an audiobook goes on where it was left)"""
         if not rows:
             return
         rows, at = self.choose(rows, at, chosen)
@@ -847,12 +863,17 @@ class MusicPlayer(QObject):
         self.source = source
         self._bad_in_row = 0
         self.queueChanged.emit()
-        self._begin(self.queue.at)
+        self._begin(self.queue.at, start)
 
     def _begin(self, at: int, start: float = 0.0, paused: bool = False):
         row = self.queue.items[at] if 0 <= at < len(self.queue.items) else None
         if row is None or not self._need():
             return
+        if self.ready_for is not None and not self.ready_for(row):   # it begins when it can be read
+            self._waiting = (at, start, paused)
+            self.waiting.emit(row)
+            return
+        self._waiting = None
         if self.leave_compare is not None:      # versions were being compared: that's over now
             self.leave_compare()
         self._note_heard()
@@ -898,6 +919,9 @@ class MusicPlayer(QObject):
         row = self.queue.items[at] if at >= 0 else None
         self._next_at = at
         self.mix_plan = None
+        self._held = -1
+        if row is not None and self.ready_for is not None and not self.ready_for(row):   # given when it can be read
+            self._held, row = at, None
         if row is None:
             self._next_id = 0
             self.engine.next(None)
@@ -906,6 +930,14 @@ class MusicPlayer(QObject):
             self.mix_plan = self._mix(self.now(), row)
             self._stems(row)
             self.engine.next(row.path, row.begin or 0.0, row.finish or 0.0, self.gain(row, at), self._next_id, mix=self.mix_plan, after=self._id)
+
+    def readable(self):
+        """A song that waited to be read can be now: it begins, and what follows is planned again"""
+        w, self._waiting = self._waiting, None
+        if w is not None:
+            self._begin(*w)
+        elif self.playing and self._held >= 0:
+            self._plan_next()
 
     def _stems(self, row, engine=None):
         """Just before a song goes to the engine: whether it plays from its stems, and how they're mixed"""
@@ -1132,6 +1164,15 @@ class MusicPlayer(QObject):
         r = self.now()
         if r is None or not self.playing:
             return
+        if (r.id or 0) < 0:      # not in the library: an audiobook's part (books.py keeps its place), or a server's song (it's told)
+            d = r.duration or 0
+            if not self._counted and self.heard_elsewhere is not None and (self._heard >= 240 or d and self._heard >= d * COUNTS):
+                self._counted = True
+                try:
+                    self.heard_elsewhere(r)
+                except Exception:
+                    pass
+            return
         if self._counted:   # the diary: how long it was listened to, in the end
             if self._play and self._heard > self._play_secs + 1:
                 try:
@@ -1229,6 +1270,10 @@ class MusicPlayer(QObject):
             self.settingsChanged.emit("stop_after")
             if self.queue.at + 1 < len(self.queue.items):
                 self.queue.at += 1
+        elif self._held >= 0:            # what follows wasn't readable in time: it begins when it is
+            at, self._held = self._held, -1
+            self._begin(at)
+            return
         elif self.queue.repeat != OFF and self.queue.items:
             self._begin(self.queue.following())
             return

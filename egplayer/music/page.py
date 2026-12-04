@@ -67,6 +67,10 @@ class MusicPage(QWidget):
     traitsFound = Signal(str, int)    # a song's tempo, key and likeness were worked out
     _scanned = Signal(int, object)
     _opened = Signal(int, object, bool)
+    _cd_read = Signal(int, str)       # a CD's track read into the cache (its number, its file)
+    _cd_failed = Signal(int, str)
+    _server_got = Signal(str)         # a server's song fetched into the cache (its file)
+    _server_failed = Signal(str, str)
 
     def __init__(self, qs: QSettings, eq, hide_after=lambda: 2.0, parent=None):
         super().__init__(parent)
@@ -150,6 +154,18 @@ class MusicPage(QWidget):
         self.processors_window = None
         self.monitor_window = None
         self.tags_window = None
+        self.cd_window = None
+        self.convert_window = None
+        self.cd_cache = None              # the CD playing, its tracks read into files (cd.Cache)
+        self.books_window = None
+        self.tap_window = None
+        self.alarms = None                # the alarm clock (alarm.py): the main window's, given here
+        self.alarm_window = None
+        self.alarm_card = None
+        self.visuals_window = None        # Bars, Wave, Rings, Stereo and MilkDrop (visuals_window.py)
+        self.carry_window = None          # copying to a phone or USB (carry_window.py)
+        self.server_window = None         # music on your own server (server_window.py)
+        self.server_cache = None          # its songs fetched to play (servers.Cache), once one plays
         self.mini: MiniMusic | None = None
         self._toast = QLabel("", self)
         self._toast.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -161,6 +177,13 @@ class MusicPage(QWidget):
         pl.songChanged.connect(self._on_song)
         pl.stateChanged.connect(self.stateChanged)
         pl.failed.connect(self.tell)
+        pl.waiting.connect(self._on_waiting)
+        pl.ready_for = self._readable
+        self._cd_read.connect(self._on_cd_read)
+        self._cd_failed.connect(lambda n, why: self.tell(f"Track {n} of the CD can't be read: {why}"))
+        self._server_got.connect(lambda path: self.player.readable())
+        self._server_failed.connect(self._on_server_failed)
+        pl.heard_elsewhere = self._heard_on_server
         self.analyzer.ready.connect(self._on_wave)
         self.analyzer.progress.connect(self._on_discovered)
         self.covers.colorFound.connect(self._on_color)
@@ -169,6 +192,21 @@ class MusicPage(QWidget):
         self._changes = QTimer(self, singleShot=True, interval=900, timeout=lambda: self._refresh("library"))
         self._rules_soon = QTimer(self, singleShot=True, interval=900, timeout=self._use_rules)
         self._seen_timer = QTimer(self, singleShot=True, interval=SCAN_SEEN, timeout=self._scan_takes_long)
+        from .book_player import BookPlayer
+        from ..comfort import SleepTimer
+        self.books = BookPlayer(self)
+        from . import books as bk
+        r = bk.read_rules(str(qs.value("music/book_rules", "") or ""))
+        if r != self.lib.book_rules:     # chosen in Settings while the library was shut: the first scan sees to it
+            try:
+                self.lib.set_book_rules(r)
+            except sqlite3.Error:
+                pass
+        self.sleep = SleepTimer(self)
+        self.sleep.fading.connect(pl.set_fade)
+        self.sleep.done.connect(self._on_sleep_done)
+        self._rise = QTimer(self, interval=250, timeout=self._rising)     # an alarm's sound rising
+        self._rise_from = self._rise_for = 0.0
         pl.restore()
         QTimer.singleShot(2500, self._recover_tags)
 
@@ -213,6 +251,366 @@ class MusicPage(QWidget):
         d.tabs.setCurrentIndex(1 if check else 0)
         if files:
             d.add(files, check)
+
+    # ------------------------------------------------------------------ audio CDs, converting
+    def show_cd(self):
+        if self.cd_window is None:
+            from .cd_window import CdWindow
+            self.cd_window = CdWindow(self)
+        else:
+            self.cd_window.fill_drives()
+        self._front(self.cd_window)
+
+    def show_convert(self, rows=None, split: bool = False, files: list[str] | None = None):
+        """Songs into another format (split: a CUE sheet's songs, each into a file of its own)"""
+        if self.convert_window is None:
+            from .convert_window import ConvertWindow
+            self.convert_window = ConvertWindow(self)
+        w = self.convert_window
+        if rows:
+            w.add_rows(rows, split)
+        if files:
+            w.add_files(files)
+        self._front(w)
+
+    def show_carry(self, rows=None):
+        """Songs onto a phone, a USB drive or a memory card: `rows` chosen, if given"""
+        if self.carry_window is None:
+            from .carry_window import CarryWindow
+            self.carry_window = CarryWindow(self)
+        else:
+            self.carry_window._fill_lists()
+        if rows:
+            self.carry_window.add_rows(rows)
+        self._front(self.carry_window)
+
+    # ------------------------------------------------------------------ your own server
+    def show_servers(self):
+        if self.server_window is None:
+            from .server_window import ServerWindow
+            self.server_window = ServerWindow(self)
+        self._front(self.server_window)
+
+    def _servers_cache(self):
+        if self.server_cache is None:
+            from . import servers as sv
+            self.server_cache = sv.Cache(str(paths.cache_dir() / "server"), self.server_cache_bytes(),
+                                         ready=lambda p: self._emit_cd(self._server_got, p),
+                                         failed=lambda p, why: self._emit_cd(self._server_failed, p, why))
+        return self.server_cache
+
+    def server_cache_bytes(self) -> int:
+        """How much of the servers' songs is kept on this PC (Settings): off keeps only what plays now and next"""
+        on = self.qs.value("servers/keep_on", True, type=bool)
+        return int(self.qs.value("servers/keep_gb", 2, type=int)) * 10 ** 9 if on else 0
+
+    def servers_changed(self):
+        """Settings: how much is kept"""
+        if self.server_cache is not None:
+            self.server_cache.most = self.server_cache_bytes()
+
+    def server_rows(self, server, items) -> list:
+        """Rows for a server's songs: not in the library (id -1), each a file in the cache that's fetched before it plays"""
+        c = self._servers_cache()
+        rows = []
+        for it in items:
+            s = tags.Song(path=c.path(server, it), title=it.title, artist=it.artist, album=it.album, albumartist=it.albumartist,
+                          track=it.track, disc=it.disc, duration=it.duration, year=it.year, codec=(it.suffix or "").upper())
+            if it.genre:
+                s.genres = [g.strip() for g in it.genre.split(";") if g.strip()]
+            r = self._row(s)
+            r.id = -1
+            rows.append(r)
+        return rows
+
+    def play_server(self, server, items, at: int = 0, source: str = "", shuffle: bool = False, add: str = ""):
+        """A server's songs: played from at (or shuffled), or added to the queue (add "next" or "end")"""
+        rows = self.server_rows(server, items)
+        if not rows:
+            return
+        if add:
+            self.player.add(rows, add == "next", chosen="all")
+            self.tell(f"{count(len(rows), 'song')} added to the queue")
+            return
+        if shuffle:
+            random.shuffle(rows)
+            at = 0
+        self._radio_queue = False
+        self._pool = []
+        self.player.play(rows, at, source or server.name or "Your server", "all")
+
+    def _on_server_failed(self, path: str, why: str):
+        c = self.server_cache
+        got = c.items.get(os.path.normcase(path)) if c is not None else None
+        title = got[1].title if got else ""
+        self.tell(f"“{title}” couldn't be fetched from the server: {why}" if title else f"A song couldn't be fetched from the server: {why}")
+
+    def _heard_on_server(self, row):
+        """A server's song heard enough to count: the server is told (it keeps its own plays), nothing is kept here"""
+        c = self.server_cache
+        got = c.items.get(os.path.normcase(row.path)) if c is not None and row.path else None
+        if got is None or not self.qs.value("servers/tell_played", True, type=bool):
+            return
+        server, item = got
+
+        def work():
+            try:
+                server.played(item)
+            except Exception:
+                pass
+        threading.Thread(target=work, daemon=True).start()
+
+    def show_books(self):
+        if self.books_window is None:
+            from .books_window import BooksWindow
+            self.books_window = BooksWindow(self)
+        else:
+            self.books_window.refresh()
+        self._front(self.books_window)
+
+    def show_tap(self, row=None):
+        """Timing a song's lyrics by tapping: the one playing, or `row`"""
+        row = row or self.player.now()
+        if row is None:
+            self.tell("Play a song first.")
+            return
+        if self.tap_window is None:
+            from .tap_window import TapWindow
+            self.tap_window = TapWindow(self, row)
+        elif (self.tap_window.row.path, self.tap_window.row.sub) != (row.path, row.sub):
+            w = self.tap_window
+            if w.tapper.changed and len(w.tapper) and QMessageBox.question(
+                    w, "Time the lyrics", f"Keep the times tapped for “{w.row.title or os.path.basename(w.row.path)}” first?") == QMessageBox.Yes:
+                w.keep()
+            w.load(row)
+        self._front(self.tap_window)
+
+    def mark_books(self, folders, book: bool | None):
+        """Folders' files as audiobooks (True), as music (False), or as the rules say (None): they move on a quick scan, now"""
+        n = 0
+        try:
+            for f in dict.fromkeys(os.path.normpath(x) for x in folders if x):
+                n += self.lib.set_book_mark(f, book)
+        except sqlite3.Error as e:
+            self.tell(f"That couldn't be kept: {e}")
+            return
+        self.tell("They go to Audiobooks after a quick look for music." if book else
+                  "They go back among the songs after a quick look for music." if book is False else "As the rules say, after a quick look for music.")
+        if n:
+            self.rescan(light=True, asked=False)
+
+    def set_book_rules(self, rules: dict):
+        try:
+            n = self.lib.set_book_rules(rules)
+        except sqlite3.Error:
+            return
+        if n:
+            self.rescan(light=True, asked=False)
+
+    # ------------------------------------------------------------------ the sleep timer (the music's: the films have their own)
+    def set_sleep(self, minutes: int):
+        """minutes; -1: the end of this song (or chapter); 0: off"""
+        if minutes == -1:
+            self.sleep.set(0)
+            self.player.set_stop_after(True)
+            self.tell("Stops after this one")
+            return
+        if self.player.stop_after and minutes >= 0:
+            self.player.set_stop_after(False)
+        self.sleep.set(max(0, int(minutes)))
+        self.player.set_fade(1.0)
+        if minutes > 0:
+            self.tell(f"Sleep timer: {minutes} minutes")
+
+    def sleep_words(self) -> str:
+        if self.player.stop_after:
+            return "Stops after this one"
+        left = self.sleep.left
+        return f"Stops in {int(left // 60) + 1} min" if self.sleep.mode > 0 else ""
+
+    # ------------------------------------------------------------------ visuals
+    def show_visuals(self):
+        if self.visuals_window is None:
+            from .visuals_window import VisualsWindow
+            self.visuals_window = VisualsWindow(self)
+        self._front(self.visuals_window)
+
+    def visuals_changed(self):
+        """The visuals' settings changed (Settings, Music)"""
+        if self.visuals_window is not None:
+            self.visuals_window.apply_settings()
+
+    # ------------------------------------------------------------------ the alarm clock
+    def show_alarms(self):
+        if self.alarms is None:
+            return
+        if self.alarm_window is None:
+            from .alarm_window import AlarmWindow
+            self.alarm_window = AlarmWindow(self, self.alarms)
+        self._front(self.alarm_window)
+
+    def ring(self, a):
+        """An alarm rings: its music, rising from silence; a card with Snooze and Stop"""
+        from . import alarm as al
+        pl = self.player
+        self.sleep.set(0)
+        if pl.stop_after:
+            pl.set_stop_after(False)
+        if a.volume:
+            pl.set_volume(a.volume / 100)
+        if pl.muted:
+            pl.set_muted(False)
+        pl.set_fade(0.0 if a.fade else 1.0)
+        if not self._alarm_music(a):
+            s = tags.Song(path=al.chime_file(str(paths.cache_dir())), title="Alarm", duration=120.0, codec="pcm_s16le", rate=22050,
+                          bits=16, channels=1)
+            self.player.play([self._row(s)], 0, "Alarm", "all")
+        self._rise_from, self._rise_for = time.monotonic(), a.fade * 60.0
+        if a.fade:
+            self._rise.start()
+        if self.alarm_card is not None:
+            self.alarm_card.close()
+        from .alarm_window import AlarmCard
+        self.alarm_card = AlarmCard(self, a, self.alarms.snooze_minutes() if self.alarms else al.SNOOZE, self._snooze, self._stop_alarm)
+        self.alarm_card.destroyed.connect(lambda *_: setattr(self, "alarm_card", None))
+        self.alarm_card.show()
+        self.alarm_card.raise_()
+        self.alarm_card.activateWindow()
+        self.tell(f"Alarm{': ' + a.label if a.label else ''}")
+
+    def _alarm_music(self, a) -> bool:
+        """The alarm's music, playing; False if there's none"""
+        pl = self.player
+        if a.plays == "queue" and pl.queue.items:
+            if pl.now() is None:
+                pl.play_at(0)
+            elif not pl.playing:
+                pl.toggle()
+            else:
+                pl.set_paused(False)
+            return pl.playing
+        if a.plays == "book":
+            b = next((x for x in self.lib.book_list() if not x.done and x.place), None)
+            if b is not None:
+                self.books.play(b)
+                return pl.playing
+        if a.plays == "playlist" and a.playlist:
+            rows = self._playlist_rows(a.playlist)
+            if rows:
+                rows = list(rows)
+                random.shuffle(rows)
+                self.play(rows, 0, next((n for i, n, _ in self.lib.playlists() if i == a.playlist), "Alarm"), "all")
+                return pl.playing
+        ids = self.lib.ids("s.fav > 0 AND " + db.MUSIC) if a.plays == "liked" else []
+        if not ids:
+            ids = shuffles.every_song(self.lib)
+        return bool(ids) and self.shuffle_from(ids, "Alarm") > 0 and pl.playing
+
+    def _rising(self):
+        f = (time.monotonic() - self._rise_from) / self._rise_for if self._rise_for > 0 else 1.0
+        self.player.set_fade(min(1.0, f) ** 2)       # slow at first: the ear hears loudness so
+        if f >= 1.0:
+            self._rise.stop()
+
+    def _snooze(self, a):
+        self._rise.stop()
+        self.player.set_paused(True)
+        self.player.set_fade(1.0)
+        if self.alarms is not None:
+            self.alarms.snooze(a)
+            self.tell(f"Snoozing: it rings again in {self.alarms.snooze_minutes()} minutes")
+
+    def _stop_alarm(self):
+        self._rise.stop()
+        self.player.set_paused(True)
+        self.player.set_fade(1.0)
+
+    def _on_sleep_done(self):
+        self.player.set_paused(True)
+        self.player.set_fade(1.0)
+        self.books.save()
+        self.tell("Sleep timer: paused")
+
+    @staticmethod
+    def _front(w):
+        if w.isMinimized():
+            w.showNormal()
+        w.show()
+        w.raise_()
+        w.activateWindow()
+
+    def converted(self, files: list[str]):
+        """New files made here: in the library at once if they're where it looks"""
+        roots = [os.path.normcase(os.path.abspath(f)) for f in self.folders()]
+        if self.whole_pc() or any(os.path.normcase(os.path.abspath(x)).startswith(r.rstrip("\\") + os.sep) for x in files for r in roots):
+            self.rescan(light=True, asked=False)
+
+    def play_cd(self, letter: str, toc, names: list[dict], at: int = 0, offset: int = 0):
+        """The CD in a drive, from track at: each track is read into a file first (a few seconds), the next while it plays"""
+        from . import cd
+        if self.cd_cache is None or self.cd_cache.toc.key() != toc.key() or self.cd_cache.offset != offset:
+            self.stop_cd()
+            self.cd_cache = cd.Cache(cd.Drive(letter), toc, str(paths.cache_dir() / "cd"), offset,
+                                     ready=lambda n, p: self._emit_cd(self._cd_read, n, p),
+                                     failed=lambda n, why: self._emit_cd(self._cd_failed, n, why))
+        c = self.cd_cache
+        rows = []
+        for t, f in zip(toc.audio, names):
+            s = tags.Song(path=c.path(t.number), title=f.get("title", ""), artist=f.get("artist", ""), album=f.get("album", ""),
+                          albumartist=f.get("albumartist", ""), track=t.number, tracks=len(toc.audio), duration=toc.seconds(t),
+                          codec="CD", rate=cd.RATE, bits=16, channels=2)
+            rows.append(self._row(s))
+        at = max(0, min(at, len(rows) - 1))
+        c.want(toc.audio[at].number)
+        self.player.play(rows, at, f"CD: {names[0].get('album') or 'Audio CD'}" if names else "Audio CD", "all")
+
+    @staticmethod
+    def _emit_cd(sig, *a):
+        try:
+            sig.emit(*a)
+        except RuntimeError:
+            pass
+
+    def stop_cd(self):
+        """The drive let go of (copying needs it, or the disc goes)"""
+        c, self.cd_cache = self.cd_cache, None
+        if c is not None:
+            c.stop()
+            try:
+                c.drive.close()
+            except Exception:
+                pass
+
+    def _readable(self, row) -> bool:
+        sc = self.server_cache
+        if sc is not None and row.path and sc.has(row.path):     # a server's song: it plays once it's fetched
+            if os.path.exists(row.path):
+                try:
+                    os.utime(row.path)          # the cache keeps what was played last
+                except OSError:
+                    pass
+                return True
+            sc.want(row.path)
+            return False
+        c = self.cd_cache
+        if c is None or not row.path or not os.path.normcase(row.path).startswith(os.path.normcase(c.folder)):
+            return True
+        if os.path.exists(row.path):
+            return True
+        n = int(row.track or 0)
+        if n:
+            c.want(n)
+        return False
+
+    def _on_waiting(self, row):
+        sc = self.server_cache
+        if sc is not None and row.path and sc.has(row.path):
+            self.tell(f"Fetching “{row.title or 'the song'}” from the server…")
+            return
+        self.tell(f"Reading track {row.track or ''} from the CD…")
+
+    def _on_cd_read(self, n: int, path: str):
+        self.player.readable()
 
     # ------------------------------------------------------------------ lyrics by listening
     def _work(self):
@@ -295,10 +693,11 @@ class MusicPage(QWidget):
                     m.addAction("Write the lyrics by listening…", lambda: self.listen_lyrics([row], "write"))
                 elif not ly.timed:
                     m.addAction("Time these lyrics by listening…", lambda: self.listen_lyrics([row], "time"))
-                elif ly.draft:
+                elif ly.draft and ly.draft != "tapped":
                     m.addAction("Listen again…", lambda: self.listen_lyrics([row], ly.draft == "timed" and "time" or "write"))
                 if ly.timed and ly.language != "en":
                     m.addAction("A translation line, in English…", lambda: self.listen_lyrics([row], "translate"))
+            m.addAction("Time the lyrics by tapping…" if ly else "Write and time the lyrics…", lambda: self.show_tap(row))
             if ly.translated:
                 a = m.addAction("Show the translation line")
                 a.setCheckable(True)
@@ -461,6 +860,17 @@ class MusicPage(QWidget):
         if self.diary_window is not None:
             self.diary_window.quitting = True
             self.diary_window.close()
+        self._rise.stop()
+        for w in (self.cd_window, self.convert_window, self.books_window, self.tap_window, self.alarm_window, self.alarm_card,
+                  self.visuals_window, self.carry_window, self.server_window):
+            if w is not None:
+                w.quitting = True
+                w.close()
+        self.stop_cd()
+        if self.server_cache is not None:
+            self.server_cache.stop()
+        self.books.save()
+        self.sleep.set(0)
         if self.lyrics_work is not None:
             self.lyrics_work.shutdown()
         self._stop_scan()
@@ -653,11 +1063,12 @@ class MusicPage(QWidget):
                     v._stale = True
 
     # ------------------------------------------------------------------ playing
-    def play(self, rows, at: int = 0, source: str = "", chosen=None):
-        """chosen: True when the song at `at` was picked itself (double-click, Enter): it plays even if it never plays by itself"""
+    def play(self, rows, at: int = 0, source: str = "", chosen=None, start: float = 0.0):
+        """chosen: True when the song at `at` was picked itself (double-click, Enter): it plays even if it never plays by itself.
+        start: seconds into it"""
         self._radio_queue = False
         self._pool = []
-        self.player.play(rows, at, source or self.browse.title(), chosen)
+        self.player.play(rows, at, source or self.browse.title(), chosen, start)
 
     def play_album(self, album: int):
         rows = self.lib.album_songs(album)
@@ -876,7 +1287,7 @@ class MusicPage(QWidget):
     def _on_song(self):
         r = self.player.now()
         self.wave = b""
-        if r is not None:
+        if r is not None and (r.id or 0) >= 0:      # not an audiobook's part: hours of talking aren't worked out
             w = self.lib.wave(r.path, r.sub)
             if w and w[0]:
                 self.wave = w[0]
@@ -885,7 +1296,7 @@ class MusicPage(QWidget):
             if (not (w and w[0]) or not self.lib.worked_out(r.path, r.sub)) and self.player.playing:
                 self.analyzer.want(r)
             nxt = self.player.queue.following()
-            if self.player.playing and nxt >= 0:
+            if self.player.playing and nxt >= 0 and (self.player.queue.items[nxt].id or 0) >= 0:
                 n = self.player.queue.items[nxt]
                 if not self.lib.wave(n.path, n.sub) or not self.lib.worked_out(n.path, n.sub):
                     self.analyzer.want(n, False)
@@ -929,7 +1340,7 @@ class MusicPage(QWidget):
         """The song playing changed, or what Remaster knows of it: its processors go to the engine"""
         r = self.player.now()
         fx = self.player.fx
-        if r is None:
+        if r is None or (r.id or 0) < 0:      # an audiobook plays as it is
             fx.remaster = lambda strength: []
         else:
             if self.remaster_wanted() and self.lib.remastered(r.path, r.sub) is None:
@@ -979,7 +1390,7 @@ class MusicPage(QWidget):
             if r is None or (i and r is p.now()):
                 continue
             p._stems(r)
-            if g is not None and p.playing and (i == 0 or self.stems_rules["ahead"][0]) and not stems.have(r.path, r.sub or 0, r.begin or 0.0, r.finish or 0.0):
+            if g is not None and p.playing and (r.id or 0) >= 0 and (i == 0 or self.stems_rules["ahead"][0]) and not stems.have(r.path, r.sub or 0, r.begin or 0.0, r.finish or 0.0):
                 want.append(stems.Want(r.path, r.sub or 0, r.begin or 0.0, r.finish or 0.0, r.duration or 0.0))
         self.splitter.want(want)
         self.stemsChanged.emit()
@@ -1333,7 +1744,7 @@ class MusicPage(QWidget):
         self.qs.setValue("music/last_full", 0)
         self.rescan()
         if not self.folders and not whole_pc:
-            for (p,) in self.lib.db.execute("SELECT DISTINCT path FROM songs").fetchall():
+            for (p,) in self.lib.db.execute("SELECT path FROM songs UNION SELECT path FROM books").fetchall():
                 self.lib.drop(p)
             self.lib.db.execute("DELETE FROM files")
             self.lib.tidy()
@@ -1854,6 +2265,17 @@ class MusicPage(QWidget):
         a.setCheckable(True)
         a.setChecked(pl.stop_after)
         a.triggered.connect(pl.set_stop_after)
+        self.fill_sleep(m.addMenu("Sleep timer" + (f" ({self.sleep_words()})" if self.sleep_words() else "")))
+
+    def fill_sleep(self, m: QMenu):
+        g = QActionGroup(m)
+        now = -1 if self.player.stop_after else self.sleep.mode
+        for v, t in SLEEP_TIMES:
+            a = m.addAction(t)
+            a.setCheckable(True)
+            a.setChecked(now == v)
+            a.setActionGroup(g)
+            a.triggered.connect(lambda _=False, v=v: self.set_sleep(v))
 
     def load_filters(self):
         f, _ = QFileDialog.getOpenFileName(self.window(), "Parametric filters", "", "Filters (*.txt)")
@@ -1937,6 +2359,10 @@ class QueuePanel(slidepanel.SlidePanel):
         items = self.page.player.queue.items
         left = sum(r.duration or 0 for r in items[max(0, self.page.player.queue.at):])
         self.info.setText(f"{count(len(items), 'song')}, {long_time(left)} to go" if items else "empty")
+
+
+SLEEP_TIMES = ((0, "Off"), (15, "15 minutes"), (30, "30 minutes"), (45, "45 minutes"), (60, "1 hour"), (90, "1½ hours"),
+               (-1, "At the end of this song or chapter"))
 
 
 class FoldersDialog(QDialog):

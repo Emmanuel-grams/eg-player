@@ -23,7 +23,7 @@ def _placeholder(glyph: str) -> QPixmap:
     pm.fill(QColor("#232327"))
     p = QPainter(pm)
     p.setPen(QColor("#55555d"))
-    p.setFont(theme.icon_font(30) if theme.icon_families() else QFont("Segoe UI", 20))
+    p.setFont(theme.icon_font(30) if theme.icon_families() else theme.ui_font(27))
     p.drawText(pm.rect(), Qt.AlignCenter, glyph)
     p.end()
     return pm

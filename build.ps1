@@ -29,6 +29,11 @@ try {
     # the stem separator (does nothing when it's up to date)
     & "$root\tools\build_egstem.ps1"
     if (-not (Test-Path "$root\bin\stems\ggml-model-htdemucs-4s-f16.bin")) { throw "bin\stems missing - run setup.ps1 first." }
+    # MilkDrop: projectM as its own DLL, and the presets less those in tools\milkdrop\removed.txt (nothing when up to date)
+    & "$root\tools\build_projectm.ps1"
+    if (-not (Test-Path "$root\bin\projectm\projectM-4.dll") -or -not (Test-Path "$root\bin\milkdrop\presets.zip")) {
+        throw "MilkDrop missing - run setup.ps1 first."
+    }
     Copy-Item "$root\bin\*" "$out\bin" -Recurse -Force
     Copy-Item "$root\build\egmedia.dll" "$out\bin" -Force
     # the sound engine for music
@@ -48,6 +53,7 @@ try {
     }
     Copy-Item "$root\tools\whisper-licenses.txt" "$out\bin\whisper\LICENSES.txt" -Force
     Copy-Item "$root\tools\stems-licenses.txt" "$out\bin\stems\LICENSES.txt" -Force
+    Copy-Item "$root\tools\projectm-licenses.txt" "$out\bin\projectm\LICENSES.txt" -Force
     # Explorer thumbnail DLL (C, compiled with Zig). The version in its name lets an update install a new
     # one while Explorer still has the old one loaded.
     New-Item -ItemType Directory -Force "$out\shell" | Out-Null
@@ -55,15 +61,37 @@ try {
         "$root\shell\egthumbs.c" "$root\shell\egthumbs.def" "$root\build\egthumbs.rc" -lole32 -lgdi32 -luuid
     if ($LASTEXITCODE -ne 0) { throw "compiling the thumbnail DLL failed - run setup.ps1 to install ziglang" }
     Copy-Item "$root\build\EGThumbs-$version.dll" "$out\shell" -Force
+    # EG Tessel, the typeface, from the EG font family folder: in the installer with its licence (the SIL OFL 1.1, which
+    # wants OFL.txt to go wherever the fonts go), never in the source (Segoe UI without it)
+    & "$root\tools\copy_fonts.ps1"
+    if ((Test-Path "$root\assets\fonts\*.ttf") -and -not (Test-Path "$root\assets\fonts\OFL.txt")) {
+        throw "assets\fonts has EG Tessel without its OFL.txt: delete assets\fonts and run tools\copy_fonts.ps1"
+    }
     Copy-Item "$root\assets" "$out" -Recurse -Force
     Copy-Item "$root\README.md", "$root\LICENSE" "$out" -Force
     # the licences of everything that's inside
     $site = "$root\.venv\Lib\site-packages"
     New-Item -ItemType Directory -Force "$out\licenses" | Out-Null
     Copy-Item "$root\tools\licenses\*" "$out\licenses" -Force
+    if (Test-Path "$root\assets\fonts\OFL.txt") { Copy-Item "$root\assets\fonts\OFL.txt" "$out\licenses\EG-Tessel-OFL.txt" -Force }
     # Eigen is under the MPL 2.0, with some code under the BSD and Apache licences in it
     (("README", "MPL2", "BSD", "APACHE") | ForEach-Object { Get-Content -Raw "$root\deps\eigen\COPYING.$_" }) -join "`r`n`r`n" |
         Set-Content "$out\licenses\Eigen.txt" -Encoding UTF8
+    # MilkDrop's: projectM (LGPL 2.1, with its source as it was released), what's inside it, and GLEW
+    $pm = "$root\deps\projectm\libprojectM-4.1.8"
+    $pmTexts = @{ "projectM-LGPL-2.1.txt" = "$pm\LICENSE.txt"; "projectm-eval.txt" = "$pm\vendor\projectm-eval\LICENSE.md"
+                  "hlslparser.txt" = "$pm\vendor\hlslparser\LICENSE"; "GLEW.txt" = "$root\deps\glew\glew-2.3.1\LICENSE.txt"
+                  "Apache-2.0.txt" = "$root\deps\eigen\COPYING.APACHE" }
+    foreach ($t in $pmTexts.GetEnumerator()) {
+        if (-not (Test-Path $t.Value)) { throw "licence text missing: $($t.Value)" }
+        Copy-Item $t.Value "$out\licenses\$($t.Key)" -Force
+    }
+    New-Item -ItemType Directory -Force "$out\licenses\source" | Out-Null
+    $tarball = "$root\deps\projectm\libprojectM-4.1.8.tar.gz"
+    if ((Get-FileHash $tarball -Algorithm SHA256).Hash -ne "F72135E8B8E5FD807F908537255B41AC7BA4830309265E830CB756535487239E") {
+        throw "deps\projectm\libprojectM-4.1.8.tar.gz isn't the release projectM-4.dll was built from"
+    }
+    Copy-Item $tarball "$out\licenses\source" -Force
     $pyhome = & $py -c "import sys; print(sys.base_prefix)"
     $texts = @{ "python.txt" = "$pyhome\LICENSE.txt"; "mingw-w64.txt" = "$site\ziglang\lib\libc\mingw\COPYING"
                 "python-mpv-GPL.txt" = "$site\python_mpv-*.dist-info\licenses\LICENSE.GPL"

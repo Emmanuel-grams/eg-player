@@ -8,6 +8,10 @@ bin/
 # Downloaded by setup.ps1 to compile with, not part of Lyrelight (Eigen)
 deps/
 
+# EG Tessel (SIL OFL 1.1) and its OFL.txt, copied from the EG font family folder by tools/copy_fonts.ps1: shipped in the
+# installer, but its home is the font project, not this source
+assets/fonts/
+
 # Build output (build.ps1 / release.ps1)
 build/
 dist/

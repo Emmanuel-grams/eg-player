@@ -347,8 +347,10 @@ class Scan:
             db, now = self.lib.db, time.time()
             db.execute("BEGIN IMMEDIATE")
             for songs, path, mtime, size, stamp, how in self.todo:
-                songs = [s for s in songs if s.sub or not 0 < s.duration < self.lib.least]     # too short for music: not kept at all
+                # too short for music: not kept at all (a book's short parts are kept: its opening credits)
+                songs = [s for s in songs if s.sub or not 0 < s.duration < self.lib.least or self.lib.is_book(s)]
                 keep = [s.sub for s in songs]
+                self.lib.drop_books(path, keep)
                 for sid, sub in db.execute("SELECT id, sub FROM songs WHERE path=?", (path,)).fetchall():
                     if sub not in keep:
                         db.execute("DELETE FROM song_artists WHERE song_id=?", (sid,))

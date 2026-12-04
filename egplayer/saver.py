@@ -27,7 +27,7 @@ from PySide6.QtOpenGL import (QOpenGLBuffer, QOpenGLFramebufferObject, QOpenGLSh
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QApplication, QWidget
 
-from . import access, infront, paths, power
+from . import access, infront, paths, power, theme
 
 LOOP = 72.0        # seconds
 BLACK = 0.85       # the picture fades to black
@@ -1034,9 +1034,7 @@ class Title:
                 t.destroy()
             img = QImage(str(folder / "egplayer.png"))
             self.parts = {} if img.isNull() else {"tile": premultiplied(img)}
-        f = QFont("Segoe UI Variable Display")
-        f.setFamilies(["Segoe UI Variable Display", "Segoe UI"])
-        f.setPixelSize(self.PX)
+        f = theme.ui_font(self.PX)
         f.setWeight(QFont.Light)
         fm = QFontMetricsF(f)
         self.letters = []  # texture, its width and height, where its middle is; all for a letter size of 1
@@ -1471,8 +1469,7 @@ class ScreenSaver(QOpenGLWidget):
             p.setOpacity(smooth((t - TITLE) / .7) * (1 - smooth((t - SCENE) / .8)))
             icon, size = QImage(str(paths.assets_dir() / "egplayer.png")), H * .27
             p.drawImage(QRectF(W / 2 - size / 2, H * .40 - size / 2, size, size), icon)
-            f = QFont("Segoe UI")
-            f.setPixelSize(max(8, int(H * .10)))
+            f = theme.ui_font(max(8, int(H * .10)))
             f.setWeight(QFont.Light)
             p.setFont(f)
             p.setPen(QColor("#ffffff"))

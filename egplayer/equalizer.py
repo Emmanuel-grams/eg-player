@@ -194,8 +194,7 @@ class _Curve(QWidget):
         mid, span = r.center().y(), r.height() / 2 - 8
         p.setPen(QPen(QColor(theme.BORDER), 1, Qt.DotLine))
         p.drawLine(QPointF(r.left() + 6, mid), QPointF(r.right() - 6, mid))
-        f = QFont("Segoe UI")
-        f.setPixelSize(10)
+        f = theme.ui_font(10)
         p.setFont(f)
         p.setPen(QColor(theme.TEXT_DIM))
         p.drawText(QRectF(r.left() + 8, r.top() + 2, 60, 14), Qt.AlignLeft | Qt.AlignVCenter, f"+{MOST:.0f} dB")

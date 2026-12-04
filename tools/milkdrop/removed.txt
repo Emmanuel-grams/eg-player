@@ -1,0 +1,7 @@
+# MilkDrop presets and textures taken out of Lyrelight. Every build leaves these out (tools/milkdrop_presets.py).
+# One a line:
+#   cream-of-the-crop/Dancer/Aurora/Jc - Flower.milk     one preset, its path as manifest.tsv has it, with its pack
+#   cream-of-the-crop/Fractal/                           a folder (ends in /)
+#   texture-pack/textures/OIchess1.jpg                   a texture
+#   by: Jc                                               everything with that name in it ("Jc - Flower", "suksma - Jc - ...")
+# Say why and when on a line starting with #. Nothing has been taken out yet.
