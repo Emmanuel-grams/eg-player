@@ -60,7 +60,7 @@ class Rows(QStyledItemDelegate):
             p.drawRoundedRect(r, 5, 5)
         elif hover:
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(255, 255, 255, 14))
+            p.setBrush(QColor(255, 255, 255, 14) if theme.dark() else QColor(theme.HOVER))
             p.drawRoundedRect(r, 5, 5)
         if current and self.picker.list.hasFocus():
             p.setPen(QPen(QColor(theme.TEXT), 1))
@@ -184,7 +184,7 @@ class ShufflePicker(QDialog):
         self.list.setUniformItemSizes(True)
         self.list.setSelectionMode(QAbstractItemView.NoSelection)
         self.list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        self.list.setStyleSheet(f"QListWidget {{ background: {theme.BG}; border: 1px solid {theme.BORDER}; border-radius: 6px; padding: 4px; }}")
+        theme.styled(self.list, lambda: f"QListWidget {{ background: {theme.BG}; border: 1px solid {theme.BORDER}; border-radius: 6px; padding: 4px; }}")
         self.list.itemChanged.connect(self._changed)
         self.empty = QLabel("")
         self.empty.setAlignment(Qt.AlignCenter)

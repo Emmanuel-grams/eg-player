@@ -19,7 +19,7 @@ from .. import access, paths, theme
 from . import engine as en
 from . import enhance as fx
 from .fxpanel import switch
-from .ui import SELECT, elide, font
+from .ui import elide, font
 
 KEY = Qt.UserRole
 HZ = [20 * 1000 ** (i / 239) for i in range(240)]     # where the curves are drawn, 20 Hz to 20 kHz
@@ -121,13 +121,13 @@ def level_grid(p: QPainter, r: QRectF, lo: float, hi: float, step: float, vertic
     v = math.ceil(lo / step) * step
     while v <= hi + 1e-9:
         y = lin_y(r, v, lo, hi)
-        p.setPen(QPen(QColor("#55555e") if v == 0 else QColor(theme.BORDER), 1))
+        p.setPen(QPen(QColor(theme.GRID if v == 0 else theme.BORDER), 1))
         p.drawLine(QPointF(r.left(), y), QPointF(r.right(), y))
         p.setPen(QColor(theme.TEXT_DIM))
         p.drawText(QRectF(r.left() - 44, y - 8, 40, 16), int(Qt.AlignRight | Qt.AlignVCenter), f"{v:+.0f}" if v else "0")
         if vertical:
             x = r.left() + r.width() * (v - lo) / (hi - lo)
-            p.setPen(QPen(QColor("#55555e") if v == 0 else QColor(theme.BORDER), 1))
+            p.setPen(QPen(QColor(theme.GRID if v == 0 else theme.BORDER), 1))
             p.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()))
             p.setPen(QColor(theme.TEXT_DIM))
             p.drawText(QRectF(x - 20, r.bottom() + 4, 40, 16), int(Qt.AlignHCenter | Qt.AlignTop), f"{v:+.0f}" if v else "0")
@@ -152,7 +152,7 @@ def fill_path(r: QRectF, ys, lo: float, hi: float) -> QPainterPath:
 
 
 def handle(p: QPainter, pt: QPointF, color: str, on: bool, text: str = ""):
-    p.setPen(QPen(QColor("#ffffff") if on else QColor(theme.BG), 2 if on else 1.5))
+    p.setPen(QPen(QColor(theme.pick("#ffffff", theme.TEXT) if on else theme.BG), 2 if on else 1.5))
     p.setBrush(QColor(color))
     p.drawEllipse(pt, 8, 8)
     if text:
@@ -661,7 +661,7 @@ class DynView(QWidget):
         step = 10 if self.view == "gate" else 6
         p.fillRect(tr, QColor(theme.BG))
         level_grid(p, tr, self.lo, 6, step, vertical=True)
-        p.setPen(QPen(QColor("#55555e"), 1, Qt.DashLine))
+        p.setPen(QPen(QColor(theme.GRID), 1, Qt.DashLine))
         p.drawLine(self.xy(tr, self.lo, self.lo), self.xy(tr, 6, 6))
         if part is not None:
             kind, pr = part
@@ -687,7 +687,7 @@ class DynView(QWidget):
             for a, b, when in self.trail:
                 age = t - when
                 if age < 1.2:
-                    c = QColor("#ffffff")
+                    c = QColor(theme.pick("#ffffff", theme.TEXT))
                     c.setAlpha(int(230 * (1 - age / 1.2)))
                     p.setBrush(c)
                     p.setPen(Qt.NoPen)
@@ -698,17 +698,17 @@ class DynView(QWidget):
         p.setFont(font(10.5))
         p.setPen(QColor(theme.TEXT_DIM))
         p.drawText(QRectF(tr.left(), 4, tr.width() + 400, 18), int(Qt.AlignLeft | Qt.AlignVCenter),
-                   MEASURED + " with a 1 kHz tone.  White: the music now.  Across: in, up: out, dBFS")
+                   MEASURED + f" with a 1 kHz tone.  {'White' if theme.dark() else 'Black'}: the music now.  Across: in, up: out, dBFS")
         p.setFont(font(10.5))
         # how much it takes away
         deep = self.depth(part[1] if part else None)
         now = self.hist[-1]
         most = min(list(self.hist)[-60:]) if self.hist else 0.0
-        p.fillRect(bar, QColor("#2a2a30"))
+        p.fillRect(bar, QColor(theme.pick("#2a2a30", "#e2e2e7")))
         h = bar.height() * min(1.0, -now / deep)
         p.fillRect(QRectF(bar.left(), bar.top(), bar.width(), h), QColor(theme.ACCENT))
         y = bar.top() + bar.height() * min(1.0, -most / deep)
-        p.setPen(QPen(QColor("#ffffff"), 1.5))
+        p.setPen(QPen(QColor(theme.pick("#ffffff", theme.TEXT)), 1.5))
         p.drawLine(QPointF(bar.left() - 2, y), QPointF(bar.right() + 2, y))
         p.fillRect(hr, QColor(theme.BG))
         level_grid(p, hr, -deep, 0, 6 if deep <= 24 else 12)
@@ -833,7 +833,7 @@ class MultiView(QWidget):
                 p.drawLine(QPointF(pt.x(), r.top()), QPointF(pt.x(), r.bottom()))
                 handle(p, pt, theme.TEXT_DIM, self.drag == what)
             else:
-                p.setPen(QPen(QColor("#ffffff") if self.drag == what else QColor(theme.BG), 1.5))
+                p.setPen(QPen(QColor(theme.pick("#ffffff", theme.TEXT) if self.drag == what else theme.BG), 1.5))
                 p.setBrush(QColor(COLORS[what[1]]))
                 p.drawRect(QRectF(pt.x() - 6, pt.y() - 6, 12, 12))
         p.setFont(font(10.5, mono=True))
@@ -948,7 +948,7 @@ class ChainDelegate(QStyledItemDelegate):
         sel = bool(o.state & QStyle.State_Selected)
         if sel or o.state & QStyle.State_MouseOver:
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(SELECT) if sel else QColor(theme.PANEL_2))
+            p.setBrush(QColor(theme.SELECT) if sel else QColor(theme.PANEL_2))
             p.drawRoundedRect(r.adjusted(3, 1, -3, -1), 5, 5)
         if sel and self.parent().hasFocus():
             p.setPen(QPen(QColor(theme.ACCENT), 1))
@@ -970,13 +970,13 @@ class ChainDelegate(QStyledItemDelegate):
         p.drawText(QRectF(r.left() + 52, r.top() + 25, w, 18), int(Qt.AlignVCenter), elide(what, s, w))
         now = win.now.get(key)
         bar = QRectF(r.right() - right + 8, r.top() + 14, 64, 6)
-        p.fillRect(bar, QColor("#2a2a30"))
+        p.fillRect(bar, QColor(theme.pick("#2a2a30", "#e2e2e7")))
         if now:
             g = max(now["gr"], key=abs)
             p.fillRect(QRectF(bar.left(), bar.top(), bar.width() * min(1.0, abs(g) / 24), bar.height()), QColor(theme.ACCENT if g <= 0 else theme.ACCENT_2))
         p.setFont(font(10.5, mono=True))
         if now and now["broken"]:
-            p.setPen(QColor("#ff6b6b"))
+            p.setPen(QColor(theme.pick("#ff6b6b", theme.BAD)))
             p.drawText(QRectF(bar.left() - 4, bar.bottom() + 4, bar.width() + 8, 16), int(Qt.AlignLeft), "stopped")
         elif now and now["late"]:
             ms = now["late"] / win.rate() * 1000

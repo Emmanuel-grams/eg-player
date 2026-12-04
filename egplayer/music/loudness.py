@@ -3,9 +3,10 @@ and the loudness over the song. What's measured comes from the engine (shell/egm
 from __future__ import annotations
 
 import time
+from operator import itemgetter
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from .. import theme
@@ -55,9 +56,90 @@ class Readings(QWidget):
         self.setMinimumHeight(372)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setAccessibleName("Loudness and levels")
+        self._lines: dict | None = None
+        self._graph: tuple | None = None
 
     def sizeHint(self):
         return QSize(320, 372)
+
+    def _history_lines(self, hist: list, cols: int, gl: float, gh: float) -> list[QPainterPath]:
+        """The momentary and short-term lines of the history, in seconds and LUFS: the painter scales them to the graph. Made once
+        and added to as the history grows: they were made anew from every value, for each paint, and ten values a second for an
+        hour (36,000) took the whole of a core. At most two points go to a pixel: where there are more, each group of values is
+        drawn as its lowest and its highest, at their own moments, so the line keeps all of its range (a group of two is drawn
+        whole). Groups are a power of two long and counted from the first value, so they stay the same while the history grows
+        (the line doesn't flicker)."""
+        n, b = len(hist), 1
+        while n > b * max(1, cols):
+            b *= 2
+        c = self._lines
+        if c is None or c["b"] != b or c["first"] is not hist[0] or c["range"] != (gl, gh) or c["done"] * b > n:
+            c = self._lines = {"b": b, "first": hist[0], "range": (gl, gh), "done": 0, "paths": [QPainterPath(), QPainterPath()],
+                               "on": [False, False]}
+        paths, on = c["paths"], c["on"]
+
+        def add(path: QPainterPath, part: list, j: int, keep: bool) -> bool:
+            """A group's values of one kind (j: 1 momentary, 2 short-term) on its line; whether the line goes on after it"""
+            if len(part) <= 2:
+                pts = [(x[0], x[j]) for x in part]
+            else:
+                lo, hi = min(part, key=itemgetter(j)), max(part, key=itemgetter(j))
+                if lo is hi:                    # all the same: flat across the group
+                    lo, hi = part[0], part[-1]
+                pts = ((lo[0], lo[j]), (hi[0], hi[j])) if lo[0] <= hi[0] else ((hi[0], hi[j]), (lo[0], lo[j]))
+            for t, v in pts:
+                if v <= gl:                     # too quiet for the graph: the line breaks
+                    keep = False
+                    continue
+                pt = QPointF(t, min(gh, v))
+                path.lineTo(pt) if keep else path.moveTo(pt)
+                keep = True
+            return keep
+
+        full = n // b
+        for g in range(c["done"], full):
+            part = hist[g * b:(g + 1) * b]
+            on[0] = add(paths[0], part, 1, on[0])
+            on[1] = add(paths[1], part, 2, on[1])
+        c["done"] = full
+        rest = hist[full * b:]
+        if not rest:
+            return list(paths)
+        out = []                                # a group still filling: on copies, not kept
+        for k in (0, 1):
+            q = QPainterPath(paths[k])
+            add(q, rest, k + 1, on[k])
+            out.append(q)
+        return out
+
+    def _history_picture(self, hist: list, g: QRectF, target: float, gl: float, gh: float, fy) -> QPixmap:
+        """The graph of the history, drawn when the history has changed (ten times a second), not for each paint of the meters
+        (twenty): the lines, thick and dense after a long time, cost the most of all that's drawn here"""
+        dpr = self.devicePixelRatioF()
+        key = (len(hist), self.width(), self.height(), dpr, target, theme.WELL)
+        c = self._graph
+        if c is not None and c[0] == key and c[1] is hist[0] and c[2] is hist[-1]:
+            return c[3]
+        pm = QPixmap(max(1, round(self.width() * dpr)), max(1, round(self.height() * dpr)))     # all of the widget: on whole pixels
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        p.fillRect(g, QColor(theme.WELL))
+        span = max(30.0, hist[-1][0] - hist[0][0])
+        t0 = hist[-1][0] - span
+        p.setPen(QPen(QColor(255, 255, 255, 60), 1, Qt.DashLine))
+        p.drawLine(QPointF(g.left(), fy(target)), QPointF(g.right(), fy(target)))
+        sx, sy = g.width() / span, -g.height() / (gh - gl)       # seconds and LUFS to the graph
+        to = QTransform(sx, 0, 0, sy, g.left() - t0 * sx, g.bottom() - gl * sy)
+        lines = self._history_lines(hist, int(g.width()), gl, gh)
+        for path, colour, width in zip(lines, (QColor(142, 166, 255, 70), QColor(142, 166, 255, 230)), (1.0, 1.6)):
+            p.setPen(QPen(colour, width))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(to.map(path))
+        p.end()
+        self._graph = (key, hist[0], hist[-1], pm)
+        return pm
 
     def paintEvent(self, _e):
         P, o = self.p, self.p.out
@@ -121,28 +203,13 @@ class Readings(QWidget):
         self._counters(p, QRectF(cx, top, W - cx, 21), rows, label, small, o)
         # ---- the history of the short-term loudness
         g = QRectF(0, 262, W, 64)
-        p.fillRect(g, QColor("#101012"))
         hist = P.history
-        if hist:
-            span = max(30.0, hist[-1][0] - hist[0][0])
-            t0 = hist[-1][0] - span
+        if not hist:
+            p.fillRect(g, QColor(theme.WELL))
+        else:
             gl, gh = target - 24, target + 9
             fy = lambda v: g.bottom() - (max(gl, min(gh, v)) - gl) / (gh - gl) * g.height()
-            p.setPen(QPen(QColor(255, 255, 255, 60), 1, Qt.DashLine))
-            p.drawLine(QPointF(g.left(), fy(target)), QPointF(g.right(), fy(target)))
-            for k, colour in ((1, QColor(142, 166, 255, 70)), (2, QColor(142, 166, 255, 230))):
-                path, on = QPainterPath(), False
-                for t, m, s in hist:
-                    v = m if k == 1 else s
-                    if v <= gl:
-                        on = False
-                        continue
-                    pt = QPointF(g.left() + (t - t0) / span * g.width(), fy(v))
-                    path.lineTo(pt) if on else path.moveTo(pt)
-                    on = True
-                p.setPen(QPen(colour, 1.0 if k == 1 else 1.6))
-                p.setBrush(Qt.NoBrush)
-                p.drawPath(path)
+            p.drawPixmap(0, 0, self._history_picture(hist, g, target, gl, gh, fy))
             if o.i > gl:
                 p.setPen(QPen(GREEN, 1.2))
                 p.drawLine(QPointF(g.left(), fy(o.i)), QPointF(g.right(), fy(o.i)))
@@ -153,7 +220,7 @@ class Readings(QWidget):
         y = 334.0
         p.drawText(QRectF(0, y, 80, 14), Qt.AlignLeft, "Correlation")
         r = QRectF(80, y + 3, W - 80 - 44, 8)
-        p.fillRect(r, QColor("#101012"))
+        p.fillRect(r, QColor(theme.WELL))
         c = max(-1.0, min(1.0, o.corr)) if P.has else 0.0
         mid = r.center().x()
         p.fillRect(QRectF(min(mid, mid + c * r.width() / 2), r.top(), abs(c) * r.width() / 2, r.height()), GREEN if c > .3 else AMBER if c > 0 else RED)
@@ -166,7 +233,7 @@ class Readings(QWidget):
             v = P.bands[k] if P.bands else None
             cell = QRectF(80 + k * bw + 1, y + 18, bw - 2, 12)
             if v is None:
-                p.fillRect(cell, QColor("#101012"))
+                p.fillRect(cell, QColor(theme.WELL))
             else:
                 col = QColor(GREEN if v > .5 else AMBER if v > 0 else RED)
                 col.setAlphaF(.25 + .75 * min(1.0, abs(v)))
@@ -250,7 +317,7 @@ class Readings(QWidget):
 
     @staticmethod
     def _bar(p, r: QRectF, v, lo, hi, colour, name, peak=NOTHING):
-        p.fillRect(r, QColor("#101012"))
+        p.fillRect(r, QColor(theme.WELL))
         if v > NOTHING:
             k = max(0.0, min(1.0, (v - lo) / (hi - lo)))
             p.fillRect(QRectF(r.left(), r.bottom() - r.height() * k, r.width(), r.height() * k), colour(v))
@@ -452,4 +519,9 @@ class LoudnessPanel(QWidget):
         pl = self.player
         self.bands = e.correlation(self.point, 10, 22.0, 22000.0) if pl.playing and not pl.paused else self.bands
         self.btn_run.setText("Go on" if self.has and not o.running else "Pause")
-        self.view.update()
+        shown = (bytes(o), self.has, len(self.history), self.bands)      # paused or held, nothing changes: nothing is drawn again
+        if shown != self._shown:
+            self._shown = shown
+            self.view.update()
+
+    _shown = None

@@ -555,7 +555,7 @@ class TagEditor(QWidget):
                 hot = k in e.pending or (k == "track" and "tracks" in e.pending) or (k == "disc" and "discs" in e.pending)
                 it.setToolTip(f"Was: {e.values.get(k, '')}" if hot else "")
             it.setFont(bold if hot else self.table.font())
-            it.setForeground(QColor("#ff5a4c") if e.error and k == "file" else QColor(theme.ACCENT) if hot else
+            it.setForeground(QColor(theme.pick("#ff5a4c", theme.BAD)) if e.error and k == "file" else QColor(theme.ACCENT_TEXT) if hot else
                              QColor(theme.TEXT_DIM) if not e.readable else QColor(theme.TEXT))
 
     def chosen(self) -> list[Entry]:
@@ -614,7 +614,7 @@ class TagEditor(QWidget):
         for k, (lab, reset) in self.labels.items():
             keys = [x for x, (l2, _) in self.labels.items() if l2 is lab]
             hot = any(x in e.pending for e in sel for x in keys)
-            lab.setStyleSheet(f"color: {theme.ACCENT}; font-weight: 600;" if hot else "")
+            theme.styled(lab, lambda hot=hot: f"color: {theme.ACCENT_TEXT}; font-weight: 600;" if hot else "")
             reset.setVisible(hot)
         self.b_cover_keep.setVisible(any("cover" in e.pending for e in sel))
 

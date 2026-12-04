@@ -131,8 +131,8 @@ class _Rows(QStyledItemDelegate):
         p.save()
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         if now or hover or opt.state & QStyle.State_Selected:
-            p.setPen(QPen(QColor("#f4f4f6"), 2) if opt.state & QStyle.State_HasFocus else Qt.NoPen)
-            p.setBrush(QColor(255, 122, 61, 38) if now else QColor(255, 255, 255, 18))
+            p.setPen(QPen(QColor(theme.FOCUS), 2) if opt.state & QStyle.State_HasFocus else Qt.NoPen)
+            p.setBrush(QColor(255, 122, 61, 38) if now else QColor(theme.pick("#12ffffff", theme.HOVER)))
             p.drawRoundedRect(QRectF(r), 8, 8)
         if now:
             p.setBrush(QColor(theme.ACCENT))
@@ -141,7 +141,7 @@ class _Rows(QStyledItemDelegate):
         pic = QRect(r.left() + 12, r.center().y() - PIC_H // 2, PIC_W, PIC_H)
         shape = QPainterPath()
         shape.addRoundedRect(QRectF(pic), 5, 5)
-        p.fillPath(shape, QColor("#0a0a0c"))
+        p.fillPath(shape, QColor(theme.pick("#0a0a0c", "#e2e2e7")))
         pm = self.panel.pictures.get(norm(path))
         if pm is not None and not pm.isNull():
             p.save()
@@ -153,7 +153,7 @@ class _Rows(QStyledItemDelegate):
             p.restore()
         elif not sources.is_file(path):
             p.setFont(theme.icon_font(22))
-            p.setPen(QColor("#4c4c54"))
+            p.setPen(QColor(theme.pick("#4c4c54", "#a3a3ab")))
             p.drawText(pic, Qt.AlignCenter, theme.ICONS["cloud" if sources.is_link(path) else "movie"] if theme.icon_families() else "▶")
         sec = self.panel.lengths.get(norm(path), 0)
         if sec > 0:
@@ -170,7 +170,7 @@ class _Rows(QStyledItemDelegate):
         x = pic.right() + 12
         box = QRect(x, pic.top(), r.right() - x - (36 if hover else 10), PIC_H)
         p.setFont(self._name)
-        p.setPen(QColor("#ffffff" if now else theme.TEXT))
+        p.setPen(QColor(theme.BRIGHT if now else theme.TEXT))
         name = sources.title(path)
         fm = QFontMetrics(self._name)
         lines, rest = [], name
@@ -190,7 +190,7 @@ class _Rows(QStyledItemDelegate):
             p.drawText(QRect(x, y, box.width(), 17), Qt.AlignLeft | Qt.AlignVCenter, ln)
             y += 17
         p.setFont(self._dim)
-        p.setPen(QColor(theme.ACCENT if now else theme.TEXT_DIM))
+        p.setPen(QColor(theme.ACCENT_TEXT if now else theme.TEXT_DIM))
         p.drawText(QRect(x, y + 1, box.width(), 16), Qt.AlignLeft | Qt.AlignVCenter,
                    "Now playing" if now else QFontMetrics(self._dim).elidedText(sources.place(path), Qt.ElideRight, box.width()))
         if hover:

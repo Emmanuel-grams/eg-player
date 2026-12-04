@@ -189,7 +189,7 @@ class _Curve(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         p.setPen(QColor(theme.BORDER))
-        p.setBrush(QColor("#0c0c0e"))
+        p.setBrush(QColor(theme.pick("#0c0c0e", theme.FIELD)))
         p.drawRoundedRect(r, 6, 6)
         mid, span = r.center().y(), r.height() / 2 - 8
         p.setPen(QPen(QColor(theme.BORDER), 1, Qt.DotLine))

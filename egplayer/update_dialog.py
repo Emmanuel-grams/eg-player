@@ -11,7 +11,7 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
                                QPlainTextEdit, QProgressBar, QPushButton, QVBoxLayout)
 
-from . import updater
+from . import theme, updater
 from .version import DEFAULT_UPDATE_SOURCE, __version__
 
 
@@ -33,10 +33,12 @@ class UpdateDialog(QDialog):
     available = Signal(object)      # UpdateInfo when a newer version exists, None when up to date
     _launched = Signal(object, str)  # Popen | None, error
 
-    def __init__(self, qs, prepare_install, set_updating, finish_install, parent=None):
+    def __init__(self, qs, prepare_install, set_updating, finish_install, parent=None, install: updater.UpdateInfo | None = None):
         """prepare_install() -> bool runs before downloading (e.g. save prompts).
         set_updating(bool) tells the app to close without prompts while setup runs (its Restart
-        Manager closes the app before replacing files). finish_install() closes the app."""
+        Manager closes the app before replacing files). finish_install() closes the app.
+        install: a newer version already found (the Update button was clicked): it's downloaded and
+        installed at once, with no second click and no new check."""
         super().__init__(parent)
         self.qs = qs
         self.prepare_install = prepare_install
@@ -55,7 +57,7 @@ class UpdateDialog(QDialog):
         where = updater.installed_dir()
         kind = "installed" if where else "portable copy" if getattr(sys, "frozen", False) else "running from source"
         head = QLabel(f"<span style='font-size:15px; font-weight:600'>Lyrelight {__version__}</span>"
-                      f"&nbsp;&nbsp;<span style='color:#8b8b93'>{kind}</span>")
+                      f"&nbsp;&nbsp;<span style='color:{theme.TEXT_DIM}'>{kind}</span>")
         lay.addWidget(head)
         self.status = QLabel("")
         self.status.setWordWrap(True)
@@ -124,7 +126,10 @@ class UpdateDialog(QDialog):
         self._downloader.progress.connect(self._on_progress)
         self._downloader.finished.connect(self._on_downloaded)
         self._downloading = False
-        QTimer.singleShot(0, self.check)
+        if install is not None and install.is_newer:
+            QTimer.singleShot(0, lambda: self.install_now(install))
+        else:
+            QTimer.singleShot(0, self.check)
 
     # ------------------------------------------------------------------
     def _save_source(self):
@@ -159,14 +164,14 @@ class UpdateDialog(QDialog):
     def _on_checked(self, info, err):
         self.btn_check.setEnabled(True)
         if err:
-            self._set_status(err, "#e07070")
+            self._set_status(err, theme.pick("#e07070", theme.BAD))
             return
         self.qs.setValue("update/last", time.time())
         self.info = info
         if info.is_newer:
             date = f" — released {info.date}" if info.date else ""
             self._set_status(f"<b>Version {info.version} is available</b>{date}. You have {__version__}.<br>"
-                             f"<span style='color:#8b8b93'>From {info.source}</span>")
+                             f"<span style='color:{theme.TEXT_DIM}'>From {info.source}</span>")
             if info.notes.strip():
                 self.notes.setPlainText(info.notes.strip())
                 self.notes.setVisible(True)
@@ -175,8 +180,16 @@ class UpdateDialog(QDialog):
             self.available.emit(info)
         else:
             self._set_status(f"You're up to date — {__version__} is the latest version "
-                             f"(found {info.version} at {info.source}).", "#7fc99a")
+                             f"(found {info.version} at {info.source}).", theme.pick("#7fc99a", theme.GOOD))
             self.available.emit(None)
+
+    def install_now(self, info: updater.UpdateInfo):
+        """One click: the version found is shown, downloaded from where it was found and installed"""
+        if self._downloading:
+            return
+        self._on_checked(info, "")
+        if self.info is not None and self.info.is_newer:
+            self._install()
 
     def _install(self):
         if self.info is None or not self.prepare_install():
@@ -204,7 +217,7 @@ class UpdateDialog(QDialog):
             self.bar.setVisible(False)
             self.btn_install.setEnabled(True)
             self.btn_check.setEnabled(True)
-            self._set_status(err, "#e07070")
+            self._set_status(err, theme.pick("#e07070", theme.BAD))
             return
         self.bar.setRange(0, 0)  # busy: Windows scans a fresh installer before it may run
         self._set_status("Starting the installer… (Windows may take a few seconds to scan it)")
@@ -236,7 +249,7 @@ class UpdateDialog(QDialog):
             self.btn_install.setEnabled(True)
             self.btn_check.setEnabled(True)
             self.btn_show.setVisible(True)
-            self._set_status(err, "#e07070")
+            self._set_status(err, theme.pick("#e07070", theme.BAD))
             return
         self._proc = proc
         self.set_updating(True)
@@ -261,7 +274,7 @@ class UpdateDialog(QDialog):
         self.btn_show.setVisible(True)
         self._set_status(f"The installer stopped (exit code {code}) and nothing was changed. If your "
                          "antivirus reported the installer, allow it there and try again, or click Show "
-                         "installer and run it yourself.", "#e07070")
+                         "installer and run it yourself.", theme.pick("#e07070", theme.BAD))
 
     def _close(self):
         if self._downloading:

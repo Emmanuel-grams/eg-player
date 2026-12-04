@@ -28,10 +28,13 @@ if (-not (Test-Path "$root\.venv\Scripts\python.exe")) {
 # Windows' media controls, a small DLL of Lyrelight's own
 & "$root\.venv\Scripts\python.exe" -m ziglang cc -target x86_64-windows-gnu -O2 -s -shared -o "$bin\egmedia.dll" "$root\shell\egmedia.c" -lole32 -luser32
 if ($LASTEXITCODE -ne 0) { throw "compiling egmedia.dll failed" }
+# Lyrelight on the taskbar: buttons under the preview, progress, the right-click list
+& "$root\.venv\Scripts\python.exe" -m ziglang cc -target x86_64-windows-gnu -O2 -s -shared -o "$bin\egtaskbar.dll" "$root\shell\egtaskbar.c" -lole32 -luser32
+if ($LASTEXITCODE -ne 0) { throw "compiling egtaskbar.dll failed" }
 # the sound engine for music, too
 & "$root\.venv\Scripts\python.exe" -m ziglang cc -target x86_64-windows-gnu -O2 -s -shared -o "$bin\egaudio.dll" "$root\shell\egaudio.c" -lole32 -luuid
 if ($LASTEXITCODE -ne 0) { throw "compiling egaudio.dll failed" }
-Remove-Item "$bin\egmedia.lib", "$bin\egaudio.lib" -ErrorAction SilentlyContinue
+Remove-Item "$bin\egmedia.lib", "$bin\egaudio.lib", "$bin\egtaskbar.lib" -ErrorAction SilentlyContinue
 
 $tmp = Join-Path $env:TEMP ("lyrelight_setup_" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force $tmp | Out-Null

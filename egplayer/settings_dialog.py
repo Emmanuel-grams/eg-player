@@ -8,7 +8,7 @@ from PySide6.QtGui import QFont, QGuiApplication
 from PySide6.QtWidgets import (QAbstractButton, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
-from . import access, motion, paths, saver, titlebar, tray, updater
+from . import access, motion, paths, saver, taskbar, theme, titlebar, tray, updater
 from .access_dialog import PAGES as ACCESS_PAGES
 from .access_dialog import AccessPages
 from .enhance_panel import EnhancePanel
@@ -362,7 +362,12 @@ class SettingsDialog(QDialog, AccessPages, Form):
             "login_how": (lambda: tray.start_how(qs), lambda v: qs.setValue("window/start_how", v)),
             "close_tray": (w.tray.close_to_tray, w.tray.set_close_to_tray),
             "title_bar": (lambda: bool(qs.value(titlebar.KEY, False, type=bool)), w.set_windows_title_bar),
+            "theme": (lambda: theme.wanted(qs), w.set_theme),
         }))
+        self._title("Theme", "Graphite is a softer grey, easier on some eyes than near-black; Midnight is true black, for OLED "
+                    "screens. Same as Windows follows Windows' light or dark mode (Settings, Personalization, Colors) with "
+                    "Light or Dark. High contrast is under Accessibility.")
+        self._choice("theme", *theme.LOOKS)
         self._title("When Lyrelight starts", "Opened without a video, song or sound, it begins with its title.")
         self._choice("intro", ("short", "Short intro"), ("long", "Long, with the world behind it"), ("off", "No intro"))
         self._button(("Show the intro now", w._show_intro))
@@ -379,7 +384,9 @@ class SettingsDialog(QDialog, AccessPages, Form):
                            "icon by the clock to bring the window back; right-click it to play, pause, skip or quit. File → Exit "
                            "always quits.")
         keep.setEnabled(tray.Tray.available())
-        self._title("Updates")
+        self._title("Updates", "New versions come from Lyrelight's releases on GitHub. When one is found, “Update to …” "
+                               "shows at the bottom right: one click downloads it, checks it and installs it, and Lyrelight "
+                               "opens again as the new version.")
         self._check("updates", "Look for a new version when Lyrelight starts", "Nothing is installed without asking you.")
         self._button(("Look for updates now…", w.check_updates))
         self._title("Above other windows", "Full screen isn't affected; the mini player is always on top.")
@@ -401,6 +408,23 @@ class SettingsDialog(QDialog, AccessPages, Form):
             self._button(("Make Lyrelight the default player…", w.show_default_dialog))
         else:
             self._button(("Add “Open with Lyrelight” to Explorer", w.register_assoc), ("Remove it", w.unregister_assoc))
+        self._use(Values({
+            "tb_buttons": (lambda: taskbar.wants(qs, taskbar.KEY_BUTTONS), lambda v: w.set_taskbar(taskbar.KEY_BUTTONS, v)),
+            "tb_progress": (lambda: taskbar.wants(qs, taskbar.KEY_PROGRESS), lambda v: w.set_taskbar(taskbar.KEY_PROGRESS, v)),
+            "tb_jump": (lambda: taskbar.wants(qs, taskbar.KEY_JUMP), lambda v: w.set_taskbar(taskbar.KEY_JUMP, v)),
+            "tb_count": (lambda: taskbar.count(qs), w.set_taskbar_count),
+        }))
+        self._title("Taskbar", "Point at Lyrelight's taskbar button for its preview; right-click the button for the list.")
+        self._check("tb_buttons", "Previous, play and next under the preview")
+        self._check("tb_progress", "How far the song or video is, on the taskbar button",
+                    "Green while it plays, yellow while it's paused.")
+        jump = self._check("tb_jump", "Recent videos and playlists when the taskbar button is right-clicked",
+                           "A click plays it here. Windows shows the list only while “Show recently opened items in Start, Jump "
+                           "Lists and File Explorer” is on (Windows Settings, Personalization, Start).")
+        many = self._slider("tb_count", "How many of each", taskbar.COUNTS[0], taskbar.COUNTS[1])
+        jump.toggled.connect(many.setEnabled)
+        self._sync.append(lambda: many.setEnabled(jump.isChecked()))
+        self._button(("Bring back what was taken off the list", w.taskbar.forget_removed))
         self._title("Your settings", "Settings, places, favourites and the queue in a file; from one, the parts you choose.")
         self._button(("Back up settings…", w.back_up), ("Restore settings…", w.restore))
         self._title("Keys", "Every shortcut, and what the mouse does where.")
@@ -629,6 +653,8 @@ class SettingsDialog(QDialog, AccessPages, Form):
                     w._music.servers_changed()
             return lambda: kind(qs.value("servers/" + key, default, type=kind)), put
 
+        from .music import folder_zip
+
         def by(v):
             p = w._music
             if p is not None and "look2" in p.views:
@@ -670,6 +696,7 @@ class SettingsDialog(QDialog, AccessPages, Form):
             "alarm_wake": (lambda: qs.value("music/alarm_wake", False, type=bool),
                            lambda v: (qs.setValue("music/alarm_wake", bool(v)), w.alarms._plan())),
             "alarm_snooze": (lambda: int(qs.value("music/alarm_snooze", 9, type=int)), lambda v: qs.setValue("music/alarm_snooze", int(v))),
+            "zip_what": (lambda: folder_zip.what(qs), lambda v: qs.setValue(folder_zip.KEY, v)),
             "milk_change_on": visual("milkdrop_change_on", True, bool), "milk_change": visual("milkdrop_change", 20, int),
             "milk_guard": visual("milkdrop_guard", True, bool),
             "server_keep_on": server("keep_on", True, bool), "server_keep": server("keep_gb", 2, int),
@@ -761,6 +788,14 @@ class SettingsDialog(QDialog, AccessPages, Form):
                                               "checked, and only songs Lyrelight copied there are ever removed. What it plays and "
                                               "what the others become are chosen in its window, and kept.")
         self._button(("Copy to a phone or USB…", lambda: w.music.show_carry()))
+        self._title("A folder as a zip", "Right-click a folder (in the Library's list of folders, or on the Stage's map) and choose "
+                                         "Export as a zip: every song in it and in its subfolders goes into one zip, where you "
+                                         "choose, with its subfolders kept. It's made in the background; the folder stays as it is.")
+        self._choice("zip_what", *folder_zip.WHAT)
+        self._note("As you hear it: each song exported as the Export window is set (format, loudness, enhancements, tags and "
+                   "names; Music → Deliver, Ctrl+Shift+X). The files as they are: copied into the zip unchanged, with the covers "
+                   "and lyrics beside them.", 0)
+        self._button(("Export settings…", lambda: w.music.show_deliver()))
         self._title("Your own server", "Music on your own Jellyfin or OpenSubsonic server (Navidrome, Gonic, Airsonic…), in the Your own "
                                        "server window (Music → Your own server). Nothing is asked of any server until you add one there. "
                                        "Your password isn't kept: the key the server gives for it is, in Windows' Credential Manager. "
@@ -827,8 +862,9 @@ class SettingsDialog(QDialog, AccessPages, Form):
         self._asio_box()
         self._check("follow", "The device takes each song's rate", "Exclusive and ASIO. Off: it keeps its own, and songs are converted to it.")
         self._title("The sound's path", "What happens to the music on its way to the device. The Studio look shows it, song by song.")
-        self._check("guard", "Peak guard", "Keeps peaks under -0.5 dBFS when the equalizer, an enhancement or the volume push them over; what it "
-                                           "did shows in the sound's path and the monitor section. Off: what goes over is clipped, and counted.")
+        self._check("guard", "Peak guard", "On every song: keeps peaks under -0.5 dBFS, whether the song itself goes over or the equalizer, an "
+                                           "enhancement or the volume push it over. Where nothing goes over, the sound is left as it is. What it did "
+                                           "shows in the sound's path and the monitor section. Off: what goes over is clipped, and counted.")
         self._title("Dither", "For a device that takes fewer than 32 bits, once the sound has been changed. Shaped: its noise is moved away "
                               "from 1-6 kHz, where hearing is keenest.")
         self._choice("dither", ("none", "None"), ("tpdf", "TPDF"), ("shaped", "Shaped"))

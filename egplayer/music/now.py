@@ -136,6 +136,7 @@ class About(QWidget):
 class NowLibrary(QWidget):
     def __init__(self, page):
         super().__init__()
+        theme.keep_dark(self)       # over the song's picture: Dark's words and controls in every look
         self.page, pl = page, page.player
         self._bg: QPixmap | None = None
         self._bg_of = None
@@ -208,7 +209,7 @@ class NowLibrary(QWidget):
         top = QHBoxLayout()
         top.addWidget(self.backb)
         top.addStretch(1)
-        top.addWidget(SignalButton(pl))
+        top.addWidget(SignalButton(pl, over=True))
         self.o = QVBoxLayout(self)
         self.o.setContentsMargins(56, 12, 56, 18)
         self.o.setSpacing(10)
@@ -303,11 +304,18 @@ class Zoom(QWidget):
         self.page = page
         self.setMinimumHeight(60)
         self.setAccessibleName("Waveform, close up")
-        page.player.positionChanged.connect(lambda _t: self.isVisible() and self.update())
+        self.setAttribute(Qt.WA_OpaquePaintEvent)      # it fills all of itself: what's under it isn't painted with it
+        self._at = None
+        page.player.positionChanged.connect(self._moved)
+
+    def _moved(self, t: float):
+        if self.isVisible() and t != self._at:       # paused, the position is told all the same: nothing moved
+            self._at = t
+            self.update()
 
     def paintEvent(self, _e):
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor("#101012"))
+        p.fillRect(self.rect(), QColor(theme.pick(theme.WELL, theme.FIELD)))
         pl, d = self.page.player, self.page.wave
         w, h = self.width(), self.height()
         if d and pl.duration:
@@ -316,13 +324,13 @@ class Zoom(QWidget):
             bw = max(2.0, w / (span * k))
             first = (pl.pos - span / 2) * k
             i0 = int(first)
-            for i in range(i0, i0 + int(w / bw) + 3):
-                if 0 <= i < len(d):
-                    a, b = d[i], d[min(len(d) - 1, i + 1)]
-                    x = (i - first) * bw
-                    bh = max(2.0, (a * .75 + b * .25) / 255 * (h - 8))
-                    p.fillRect(QRectF(x, (h - bh) / 2, bw * .7, bh), QColor(theme.ACCENT if x < w / 2 else "#5d5d67"))
-        p.fillRect(QRectF(w / 2 - 1, 0, 2, h), QColor("#ffffff"))
+            played, ahead = QColor(theme.ACCENT), QColor(theme.pick("#5d5d67", "#c4c4cc"))
+            last, half, tall, wide = len(d) - 1, w / 2, (h - 8) / 255, bw * .7
+            for i in range(max(0, i0), min(len(d), i0 + int(w / bw) + 3)):
+                x = (i - first) * bw
+                bh = max(2.0, (d[i] * .75 + d[min(last, i + 1)] * .25) * tall)
+                p.fillRect(QRectF(x, (h - bh) / 2, wide, bh), played if x < half else ahead)
+        p.fillRect(QRectF(w / 2 - 1, 0, 2, h), QColor(theme.pick("#ffffff", theme.TEXT)))
 
 
 class Curve(QWidget):
@@ -354,10 +362,10 @@ class Curve(QWidget):
         fill = QPainterPath(path)
         fill.lineTo(w, h)
         fill.lineTo(0, h)
-        c = QColor(BLUE)
+        c = QColor(theme.pick(BLUE, "#1a5fc2"))
         c.setAlpha(50 if on else 18)
         p.fillPath(fill, c)
-        p.setPen(QPen(QColor(BLUE if on else theme.TEXT_DIM), 2))
+        p.setPen(QPen(QColor(theme.pick(BLUE, "#1a5fc2") if on else theme.TEXT_DIM), 2))
         p.drawPath(path)
 
 
@@ -366,14 +374,14 @@ class NowStudio(QWidget):
         super().__init__()
         self.page, pl = page, page.player
         self.cover = CoverView(page.covers, 116)
-        self.title, self.sub = Elided("", 24, QFont.DemiBold), Elided("", 14, QFont.Normal, theme.TEXT_DIM)
+        self.title, self.sub = Elided("", 24, QFont.DemiBold), Elided("", 14, QFont.Normal, "TEXT_DIM")
         self.facts = QLabel("")
         self.facts.setTextFormat(Qt.RichText)
         back = button("back", "Back to your music (Esc)", 38, 15)
         back.clicked.connect(page.toggle_now)
         head = QWidget()
         head.setObjectName("studioHead")
-        head.setStyleSheet(f"QWidget#studioHead {{ background: {theme.PANEL}; border: 1px solid {theme.BORDER}; border-radius: 4px; }}")
+        theme.styled(head, lambda: f"QWidget#studioHead {{ background: {theme.PANEL}; border: 1px solid {theme.BORDER}; border-radius: 4px; }}")
         names = QVBoxLayout()
         names.setSpacing(2)
         names.addStretch(1)
@@ -388,7 +396,7 @@ class NowStudio(QWidget):
         hl.addWidget(back, 0, Qt.AlignTop)
         hl.addWidget(self.cover)
         hl.addLayout(names, 1)
-        self.over = Seek(True, 34, back="#55555e")
+        self.over = Seek(True, 34, back=("#55555e", "#c4c4cc"))
         self.over.sought.connect(pl.seek)
         self.zoom = Zoom(page)
         ww = QWidget()
@@ -399,6 +407,7 @@ class NowStudio(QWidget):
         wl.addWidget(self.over)
         self.spec = Spectrum(pl, 56)
         self.lyrics = LyricsView(pl, 16)
+        self.lyrics.themed = True
         self.lyrics.menu.connect(page.lyrics_menu)
         self.lyrics.sought.connect(pl.seek)
 
@@ -452,6 +461,7 @@ class NowStudio(QWidget):
         o.addWidget(self.bar)
         pl.songChanged.connect(self.refresh)
         pl.waveChanged.connect(self.refresh)
+        theme.notifier.changed.connect(self.refresh)
         pl.positionChanged.connect(lambda t: self.isVisible() and self.over.set_pos(t))
         self.refresh()
 
@@ -482,6 +492,7 @@ class NowStage(QWidget):
 
     def __init__(self, page):
         super().__init__()
+        theme.keep_dark(self)
         self.page, pl = page, page.player
         self.scene = StageScene(pl)
         self.scene.failed.connect(page.stage_failed)
@@ -504,7 +515,7 @@ class NowStage(QWidget):
         tl.setSpacing(14)
         tl.addWidget(back)
         tl.addStretch(1)
-        self.signal = SignalButton(pl)
+        self.signal = SignalButton(pl, over=True)
         tl.addWidget(self.signal)
         tl.addWidget(self.switch)
         self.saver, self.full = CornerButton(SAVER, True, 38), CornerButton(FULL, True, 38)

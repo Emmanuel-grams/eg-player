@@ -28,7 +28,7 @@ class _SeekKeys(QSlider):
         if self.hasFocus():
             p = QPainter(self)
             p.setRenderHint(QPainter.Antialiasing)
-            p.setPen(QPen(QColor(theme.ACCENT if theme.HIGH else "#f4f4f6"), 2))
+            p.setPen(QPen(QColor(theme.FOCUS), 2))
             p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 5, 5)
             p.end()
 
@@ -100,7 +100,7 @@ class SeekBar(QWidget):
         b = self._bar()
         path = QPainterPath()
         path.addRoundedRect(b, 3, 3)
-        p.fillPath(path, QColor("#8c8c8c" if theme.HIGH else "#34343a"))
+        p.fillPath(path, QColor("#8c8c8c" if theme.HIGH else theme.TRACK))
         if self.duration > 0:
             if self.mark_in is not None or self.mark_out is not None:
                 a = self._t_to_x(self.mark_in or 0.0)
@@ -116,13 +116,16 @@ class SeekBar(QWidget):
             played.addRoundedRect(QRectF(b.left(), b.top(), x - b.left(), b.height()), 3, 3)
             p.fillPath(played, QColor(theme.ACCENT))
             if self.ticks:
-                p.setPen(QPen(QColor(255, 255, 255, 110), 1))
+                p.setPen(QPen(QColor(theme.pick("#6effffff", "#661d1d22")), 1))
                 for t in self.ticks:
                     tx = self._t_to_x(t)
                     p.drawLine(QPointF(tx, b.top() - 2), QPointF(tx, b.bottom() + 2))
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#f4f4f6"))
+            p.setBrush(QColor(theme.pick("#f4f4f6", theme.KNOB)))
+            if theme.LIGHT and not theme.HIGH:
+                p.setPen(QPen(QColor(theme.BORDER_HOVER), 1))      # white, with an edge: apart from the accent beside it
             p.drawEllipse(QPointF(x, b.center().y()), 7, 7)
+            p.setPen(Qt.NoPen)
             if self._hover_x is not None:
                 t = self._x_to_t(self._hover_x)
                 txt = fmt_timecode(t, self.fps)
@@ -410,7 +413,7 @@ class TransportBar(QWidget):
     def set_queue(self, n: int):
         self.btn_queue.setAccessibleName(f"Queue, {n} videos" if n else "Queue")
         self.btn_queue.setToolTip(f"Queue: {n} video{'' if n == 1 else 's'} (Q)" if n else "Queue (Q)")
-        self.btn_queue.setStyleSheet(f"color: {theme.ACCENT};" if n else "")
+        theme.styled(self.btn_queue, lambda: f"color: {theme.ACCENT_TEXT};" if n else "")
 
     def set_subtitles(self, on: bool):
         self.btn_cc.setChecked(on)

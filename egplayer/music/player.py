@@ -1362,7 +1362,7 @@ class MusicPlayer(QObject):
         if not self.guard:
             over = f": {s.overs} samples went beyond full scale in this song" if s.overs else ", nothing went beyond full scale in this song"
             out.append(("Peak guard", "off" + over, "less" if s.overs else "idle"))
-        elif changed or s.guard_events:
+        else:       # on every song, also one left as it is
             out.append(("Peak guard", self.guard_text(s), "changed" if s.guard_events or s.guard < 0.999 else "idle"))
         if self.monitor_on():
             out.append(("Monitor", self.monitor_text(), "changed"))
@@ -1408,7 +1408,11 @@ class MusicPlayer(QObject):
             return "", "idle"
         path = self.signal_path()
         if any(k == "changed" for a, _, k in path if a not in ("Output",)):
-            return f"{r.format}, changed by you" if any(k == "changed" for a, _, k in path if a not in ("Converted", "Peak guard")) else f"{r.format}, converted", "changed"
+            if any(k == "changed" for a, _, k in path if a not in ("Converted", "Peak guard", "Output")):
+                return f"{r.format}, changed by you", "changed"
+            if any(k == "changed" for a, _, k in path if a == "Converted"):
+                return f"{r.format}, converted", "changed"
+            return f"{r.format}, peaks guarded", "changed"
         if not r.lossless:
             return r.format, "less"
         return (f"{r.format}, untouched", "same") if path[-1][2] == "same" else (f"{r.format}, Windows' mixer", "less")

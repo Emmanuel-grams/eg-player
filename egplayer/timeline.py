@@ -160,11 +160,11 @@ class TimelineView(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         W, H = self.width(), self.height()
-        p.fillRect(self.rect(), QColor("#141416"))
+        p.fillRect(self.rect(), QColor(theme.pick("#141416", "#ffffff")))
         vy, ay = self.v_rect_y(), self.a_rect_y()
         # lanes
-        p.fillRect(QRectF(self.HEAD_W, vy, W, self.V_H), QColor("#1b1b1e"))
-        p.fillRect(QRectF(self.HEAD_W, ay, W, self.A_H), QColor("#1b1b1e"))
+        p.fillRect(QRectF(self.HEAD_W, vy, W, self.V_H), QColor(theme.pick("#1b1b1e", "#f0f0f3")))
+        p.fillRect(QRectF(self.HEAD_W, ay, W, self.A_H), QColor(theme.pick("#1b1b1e", "#f0f0f3")))
         self._paint_ruler(p, W)
         p.save()
         p.setClipRect(QRectF(self.HEAD_W, self.RULER_H, W - self.HEAD_W, H - self.RULER_H))
@@ -205,19 +205,19 @@ class TimelineView(QWidget):
             p.setBrush(QColor(theme.PLAYHEAD))
             p.drawPolygon(head)
         # track headers
-        p.fillRect(QRectF(0, 0, self.HEAD_W, H), QColor("#19191c"))
-        p.setPen(QColor("#2c2c31"))
+        p.fillRect(QRectF(0, 0, self.HEAD_W, H), QColor(theme.pick("#19191c", "#f6f6f8")))
+        p.setPen(QColor(theme.pick("#2c2c31", "#dcdce2")))
         p.drawLine(QPointF(self.HEAD_W - 0.5, 0), QPointF(self.HEAD_W - 0.5, H))
         p.setFont(self.f_name)
-        p.setPen(QColor("#9ab4e6"))
+        p.setPen(QColor(theme.pick("#9ab4e6", "#2f5aa8")))
         p.drawText(QRectF(0, vy, self.HEAD_W, self.V_H), Qt.AlignCenter, "V1")
-        p.setPen(QColor("#8fd3ad"))
+        p.setPen(QColor(theme.pick("#8fd3ad", "#23794e")))
         p.drawText(QRectF(0, ay, self.HEAD_W, self.A_H), Qt.AlignCenter, "A1")
         p.end()
 
     def _paint_ruler(self, p: QPainter, W: int):
-        p.fillRect(QRectF(0, 0, W, self.RULER_H), QColor("#1d1d21"))
-        p.setPen(QColor("#2c2c31"))
+        p.fillRect(QRectF(0, 0, W, self.RULER_H), QColor(theme.pick("#1d1d21", "#f6f6f8")))
+        p.setPen(QColor(theme.pick("#2c2c31", "#dcdce2")))
         p.drawLine(QPointF(0, self.RULER_H - 0.5), QPointF(W, self.RULER_H - 0.5))
         fps = self.fps or 30.0
         cands = [1 / fps, 2 / fps, 5 / fps, 10 / fps, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900,
@@ -234,12 +234,12 @@ class TimelineView(QWidget):
             is_major = abs(t / step - round(t / step)) < 1e-6
             if x >= self.HEAD_W:
                 if is_major:
-                    p.setPen(QColor("#6a6a72"))
+                    p.setPen(QColor(theme.pick("#6a6a72", "#8a8a94")))
                     p.drawLine(QPointF(x, self.RULER_H - 12), QPointF(x, self.RULER_H - 1))
-                    p.setPen(QColor("#a8a8b0"))
+                    p.setPen(QColor(theme.pick("#a8a8b0", "#4a4a52")))
                     p.drawText(QPointF(x + 4, 12), fmt_timecode(t, fps))
                 else:
-                    p.setPen(QColor("#45454c"))
+                    p.setPen(QColor(theme.pick("#45454c", "#c4c4cc")))
                     p.drawLine(QPointF(x, self.RULER_H - 6), QPointF(x, self.RULER_H - 1))
             t = round((t + minor) / minor) * minor
             n += 1
@@ -252,8 +252,8 @@ class TimelineView(QWidget):
         ar = QRectF(x0 + 0.5, ay, w - 1, self.A_H)
         has_v = info.has_video if info else True
         has_a = info.has_audio if info else True
-        vcol = QColor(theme.VIDEO_CLIP) if has_v else QColor("#2a2a30")
-        acol = QColor(theme.AUDIO_CLIP) if has_a else QColor("#2a2a30")
+        vcol = QColor(theme.VIDEO_CLIP) if has_v else QColor(theme.pick("#2a2a30", "#e2e2e7"))
+        acol = QColor(theme.AUDIO_CLIP) if has_a else QColor(theme.pick("#2a2a30", "#e2e2e7"))
         if sel:
             vcol = vcol.lighter(125)
             acol = acol.lighter(125)
@@ -572,8 +572,8 @@ class TimelinePanel(QWidget):
         self.btn_export = QToolButton(text="  Export…  ")
         self.btn_export.setFocusPolicy(Qt.NoFocus)
         self.btn_export.setToolTip("Render the timeline to a file (Ctrl+M)")
-        self.btn_export.setStyleSheet(f"QToolButton {{ background: {theme.ACCENT}; color: #141414; "
-                                      f"font-weight: 600; padding: 4px 10px; }}")
+        theme.styled(self.btn_export, lambda: f"QToolButton {{ background: {theme.ACCENT}; color: {theme.ON_ACCENT}; "
+                                              f"font-weight: 600; padding: 4px 10px; }}")
         for w in (self.btn_zoom_out, self.btn_zoom_in, self.btn_fit):
             bar.addWidget(w)
         bar.addSpacing(6)

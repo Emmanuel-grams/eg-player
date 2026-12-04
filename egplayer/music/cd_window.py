@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                                QPlainTextEdit, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from .. import access, paths
+from .. import access, paths, theme
 from ..version import DEFAULT_UPDATE_SOURCE, __version__
 from . import cd
 from . import convert as cv
@@ -18,7 +18,6 @@ from .ui import count, font
 
 AGENT = f"Lyrelight/{__version__} ( https://github.com/{DEFAULT_UPDATE_SOURCE} )"
 PATTERNS = ("{albumartist}/{album}/{track} {title}", "{album}/{track} {title}", "{track} {title}", "{artist} - {title}")
-GOOD, BAD = "#56c28a", "#ff6b5e"
 
 
 def _time(seconds: float) -> str:
@@ -423,13 +422,13 @@ class CdWindow(QWidget):
             if i < 0:
                 continue
             if c.error:
-                text, color = f"Not copied: {c.error}", BAD
+                text, color = f"Not copied: {c.error}", theme.BAD
             elif c.unsure:
-                text, color = f"{count(len(c.unsure), 'sector')} never read the same twice", BAD
+                text, color = f"{count(len(c.unsure), 'sector')} never read the same twice", theme.BAD
             elif c.same is True:
-                text, color = "✓ the same as in the CUETools database", GOOD
+                text, color = "✓ the same as in the CUETools database", theme.GOOD
             elif c.same is False:
-                text, color = "Differs from the CUETools database", BAD
+                text, color = "Differs from the CUETools database", theme.BAD
             else:
                 text, color = "Copied" + (" (read more than twice in places)" if c.differed else ""), None
             it = QTableWidgetItem(text)

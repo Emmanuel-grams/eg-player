@@ -26,6 +26,10 @@ try {
     & $py -m ziglang cc -target x86_64-windows-gnu -O2 -Wall -s -shared -o "$root\build\egmedia.dll" `
         "$root\shell\egmedia.c" "$root\build\egmedia.rc" -lole32 -luser32
     if ($LASTEXITCODE -ne 0) { throw "compiling egmedia.dll failed - run setup.ps1 to install ziglang" }
+    # the taskbar: buttons under the preview, progress, the right-click list (C, compiled with Zig)
+    & $py -m ziglang cc -target x86_64-windows-gnu -O2 -Wall -s -shared -o "$root\build\egtaskbar.dll" `
+        "$root\shell\egtaskbar.c" "$root\build\egtaskbar.rc" -lole32 -luser32
+    if ($LASTEXITCODE -ne 0) { throw "compiling egtaskbar.dll failed - run setup.ps1 to install ziglang" }
     # the stem separator (does nothing when it's up to date)
     & "$root\tools\build_egstem.ps1"
     if (-not (Test-Path "$root\bin\stems\ggml-model-htdemucs-4s-f16.bin")) { throw "bin\stems missing - run setup.ps1 first." }
@@ -36,12 +40,14 @@ try {
     }
     Copy-Item "$root\bin\*" "$out\bin" -Recurse -Force
     Copy-Item "$root\build\egmedia.dll" "$out\bin" -Force
+    Copy-Item "$root\build\egtaskbar.dll" "$out\bin" -Force
     # the sound engine for music
     & $py -m ziglang cc -target x86_64-windows-gnu -O2 -Wall -s -shared -o "$root\build\egaudio.dll" "$root\shell\egaudio.c" -lole32 -luuid
     if ($LASTEXITCODE -ne 0) { throw "compiling egaudio.dll failed" }
     Copy-Item "$root\build\egaudio.dll" "$out\bin" -Force
     try { Copy-Item "$root\build\egaudio.dll" "$root\bin" -Force } catch { Write-Host "bin\egaudio.dll is in use and stays as it is" }
     try { Copy-Item "$root\build\egmedia.dll" "$root\bin" -Force } catch { Write-Host "bin\egmedia.dll is in use and stays as it is" }
+    try { Copy-Item "$root\build\egtaskbar.dll" "$root\bin" -Force } catch { Write-Host "bin\egtaskbar.dll is in use and stays as it is" }
     # automatic captions: the speech engine needs Microsoft's C++ runtime, which a fresh PC may not have
     if (-not (Test-Path "$out\bin\whisper\whisper-cli.exe")) { throw "bin\whisper missing - run setup.ps1 first." }
     foreach ($dll in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll") {

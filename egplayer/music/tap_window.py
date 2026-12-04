@@ -86,7 +86,7 @@ class TapWindow(QWidget):
         self.due.setFont(font(20, QFont.DemiBold))
         self.due.setMinimumHeight(64)
         self.due.setAccessibleName("The word due")
-        self.due.setStyleSheet(f"background: {theme.FIELD}; border-radius: 10px; padding: 10px 14px;")
+        theme.styled(self.due, lambda: f"background: {theme.FIELD}; border-radius: 10px; padding: 10px 14px;")
         t.addWidget(self.due)
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["Begins", "Line", "Words"])
@@ -258,7 +258,7 @@ class TapWindow(QWidget):
             if a is None:
                 continue
             a.setText(_stamp(tp.times[i]))
-            a.setForeground(QColor("#ff6b5e") if i in wrong else QColor(theme.TEXT if tp.times[i] is not None else theme.TEXT_DIM))
+            a.setForeground(QColor(theme.BAD) if i in wrong else QColor(theme.TEXT if tp.times[i] is not None else theme.TEXT_DIM))
             c = self.table.item(i, 2)
             n = len(tp.wtimes[i])
             if c is not None:

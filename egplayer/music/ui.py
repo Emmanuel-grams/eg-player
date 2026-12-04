@@ -7,7 +7,7 @@ import os
 import time
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (QAbstractSlider, QApplication, QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy, QSlider, QStyle, QStyleOptionFocusRect,
                                QToolButton, QVBoxLayout, QWidget, QWidgetAction)
 
@@ -15,10 +15,13 @@ from .. import access, theme
 from .player import ALL, OFF, ONE, MusicPlayer
 
 GOLD, BLUE, GREY = "#ffd27a", "#6ea8ff", "#9a9aa3"
-KIND_COLOR = {"same": GOLD, "changed": BLUE, "less": GREY, "idle": "#6c6c75"}
+_KIND = {"same": (GOLD, "#8a5d00"), "changed": (BLUE, "#1a5fc2"), "less": (GREY, "#62626c"), "idle": ("#6c6c75", "#8a8a94")}
+
+
+def kind_colour(kind: str) -> str:
+    """The colour of what a step of the sound's way does: untouched gold, changed blue, made smaller grey"""
+    return theme.pick(*_KIND[kind])
 KIND_WORD = {"same": "untouched", "changed": "changed by you", "less": "made smaller", "idle": "does nothing now"}
-SELECT = "#3a2419"
-SELECT_TEXT = "#ff9a68"
 GLYPHS = {"prev": "", "next": "", "heart": "", "heart_on": "", "lyrics": "", "eq": "", "note": "", "more": "",
           "search": "", "radio": "", "sort": "", "down": "", "up": "", "person": "", "album": "", "folder": "",
           "right": "", "blocked": ""}
@@ -41,19 +44,23 @@ def count(n: int, one: str, many: str = "") -> str:
     return f"{n:,} {one if n == 1 else many or one + 's'}"
 
 
-def button(name: str, tip: str, size: int = 38, glyph: int = 16, color: str = "", round_: bool = False) -> QToolButton:
+def button(name: str, tip: str, size: int = 38, glyph: int = 16, color="", round_: bool = False, over: bool = False) -> QToolButton:
+    """A round button with a sign. color: as theme.colour() takes it; a value ("#…") means it's over a picture, which stays dark
+    in every look; over: the same for the round accent button."""
     b = theme.icon_button(name, tip, glyph)
     b.setFixedSize(size, size)
     b.setAccessibleName(tip.split(" (")[0])
     b.setCursor(Qt.PointingHandCursor)
     if round_:
-        b.setStyleSheet(f"QToolButton {{ background: {theme.ACCENT}; color: #141414; border: 0; border-radius: {size // 2}px; padding: 0; }}"
-                        "QToolButton:hover { background: #ff8f5c; } QToolButton:pressed { background: #e86a30; }"
-                        f"QToolButton:focus {{ border: 2px solid #ffffff; }}")
+        theme.styled(b, lambda: f"QToolButton {{ background: {theme.ACCENT}; color: {theme.ON_ACCENT}; border: 0; border-radius: {size // 2}px; padding: 0; }}"
+                                f"QToolButton:hover {{ background: {theme.ACCENT_HOVER}; }} QToolButton:pressed {{ background: {theme.ACCENT_DOWN}; }}"
+                                f"QToolButton:focus {{ border: 2px solid {'#ffffff' if over or theme.dark() else theme.FOCUS}; }}")
     elif color:
-        b.setStyleSheet(f"QToolButton {{ color: {color}; border: 0; background: transparent; padding: 0; border-radius: {size // 2}px; }}"
-                        "QToolButton:hover { background: rgba(255,255,255,30); } QToolButton:checked { color: #ff9a68; }"
-                        "QToolButton:focus { border: 2px solid #ffffff; }")
+        clear = theme.fixed(color)
+        theme.styled(b, lambda: f"QToolButton {{ color: {theme.colour(color)}; border: 0; background: transparent; padding: 0; border-radius: {size // 2}px; }}"
+                                f"QToolButton:hover {{ background: {'rgba(255,255,255,30)' if clear or theme.dark() else theme.HOVER}; }}"
+                                f"QToolButton:checked {{ color: {'#ff9a68' if clear else theme.SELECT_TEXT}; }}"
+                                f"QToolButton:focus {{ border: 2px solid {'#ffffff' if clear or theme.dark() else theme.FOCUS}; }}")
     return b
 
 
@@ -87,7 +94,7 @@ class Elided(QLabel):
     def paintEvent(self, _e):
         p = QPainter(self)
         p.setFont(self.font())
-        p.setPen(QColor(self._color or theme.TEXT))
+        p.setPen(QColor(theme.colour(self._color) or theme.TEXT))
         p.drawText(self.rect(), int(self.alignment() | Qt.AlignVCenter), elide(self.text(), self.font(), self.width()))
 
     def setText(self, t):
@@ -157,7 +164,7 @@ class Link(Elided):
         f = QFont(self.font())
         f.setUnderline(self._on and (self._hot or self.hasFocus()))
         p.setFont(f)
-        p.setPen(QColor(self._color or theme.TEXT))
+        p.setPen(QColor(theme.colour(self._color) or theme.TEXT))
         p.drawText(self.rect(), int(self.alignment() | Qt.AlignVCenter), elide(self.text(), f, self.width()))
 
 
@@ -186,9 +193,10 @@ class Switch(QWidget):
             l.addWidget(b)
         self.setFixedHeight(h + 6)
         r = h // 2
-        self.setStyleSheet(f"QToolButton {{ border: 0; border-radius: {r}px; padding: 0 {r}px; font-weight: 600; font-size: 12px; color: {theme.TEXT}; background: transparent; }}"
-                           f"QToolButton:hover {{ background: rgba(255,255,255,26); }} QToolButton:checked {{ background: {theme.ACCENT}; color: #141414; }}"
-                           "QToolButton:focus { border: 2px solid #ffffff; }")
+        dark = lambda: clear or theme.dark()      # noqa: E731
+        theme.styled(self, lambda: f"QToolButton {{ border: 0; border-radius: {r}px; padding: 0 {r}px; font-weight: 600; font-size: 12px; color: {'#d8d8dc' if clear and not theme.HIGH else theme.TEXT}; background: transparent; }}"
+                                   f"QToolButton:hover {{ background: {'rgba(255,255,255,26)' if dark() else theme.HOVER}; }} QToolButton:checked {{ background: {theme.ACCENT}; color: {theme.ON_ACCENT}; }}"
+                                   f"QToolButton:focus {{ border: 2px solid {'#ffffff' if dark() else theme.FOCUS}; }}")
 
     def set(self, i: int):
         for k, b in enumerate(self.buttons):
@@ -224,6 +232,7 @@ class Seek(QAbstractSlider):
         self._hover: float | None = None
         self._drag: float | None = None
         self._grown = 0.0
+        self._bars: tuple | None = None
         self.valueChanged.connect(lambda v: self._drag is None and self.sought.emit(v / 1000))
 
     def set_song(self, duration: float, data: bytes):
@@ -234,15 +243,59 @@ class Seek(QAbstractSlider):
         self._grown = time.monotonic() if data else 0.0
         self.update()
 
+    def sliderChange(self, change):
+        """The value is set as the song plays, thirty times a second: set_pos says what to paint again, not this"""
+        if change != QAbstractSlider.SliderChange.SliderValueChange:
+            super().sliderChange(change)
+
     def set_pos(self, t: float):
         old, self.pos = self.pos, t
         if self._drag is None:
             if abs(t - old) * self.width() > .4 * max(.1, self.dur) or t < old:
-                self.update()
+                self._moved(old, t)
             if not self.hasFocus() or abs(self.value() / 1000 - t) > 4:  # a screen reader would read every second
                 self.blockSignals(True)
                 self.setValue(int(t * 1000))
                 self.blockSignals(False)
+
+    def _moved(self, a: float, b: float):
+        """Only the strip the playhead, the knob or a bar's colour changed in is painted again, not the whole bar and what's
+        under it"""
+        if self.dur <= 0:
+            self.update()
+            return
+        k = self.width() / self.dur
+        x0, x1 = sorted((a * k, b * k))
+        self.update(int(x0) - 9, 0, int(x1 - x0) + 20, self.height())
+
+    def _bar_pictures(self, w: int, h: int, on: QColor, off: QColor):
+        """The sound's picture, played and not, drawn once for a size and colours (it was drawn bar by bar, each time)"""
+        dpr = self.devicePixelRatioF()
+        key = (w, h, dpr, on.rgba(), off.rgba())
+        c = self._bars
+        if c is not None and c[0] == key and c[1] is self.data:
+            return c[2], c[3], c[4]
+        pics = []
+        n = max(20, int(w // 4))
+        bw = w / n
+        tops = []
+        for i in range(n):
+            a, b = i * len(self.data) // n, max(i * len(self.data) // n + 1, (i + 1) * len(self.data) // n)
+            tops.append(max(self.data[a:b]) / 255)
+        for colour in (on, off):
+            pm = QPixmap(max(1, round(w * dpr)), max(1, round(h * dpr)))
+            pm.setDevicePixelRatio(dpr)
+            pm.fill(Qt.transparent)
+            q = QPainter(pm)
+            q.setRenderHint(QPainter.Antialiasing)
+            for i, v in enumerate(tops):
+                bh = max(2.0, v * (h - 2))
+                cx = i * bw + bw / 2
+                q.fillRect(QRectF(cx - bw * .33, (h - bh) / 2, bw * .66, bh), colour)
+            q.end()
+            pics.append(pm)
+        self._bars = (key, self.data, pics[0], pics[1], bw)
+        return pics[0], pics[1], bw
 
     def _at(self, x: float) -> float:
         return max(0.0, min(1.0, x / max(1, self.width()))) * self.dur
@@ -284,17 +337,23 @@ class Seek(QAbstractSlider):
         w, h = self.width(), self.height()
         t = self.pos if self._drag is None else self._drag
         x = w * t / self.dur if self.dur > 0 else 0.0
-        on, off = QColor(theme.ACCENT), QColor(self.back)
+        on, off = QColor(theme.ACCENT), QColor(theme.colour(self.back))
+        clear = theme.fixed(self.back) or theme.dark()
         if self.data:
-            n = max(20, int(w // 4))
-            bw = w / n
-            for i in range(n):
-                a, b = i * len(self.data) // n, max(i * len(self.data) // n + 1, (i + 1) * len(self.data) // n)
-                v = max(self.data[a:b]) / 255
-                bh = max(2.0, v * (h - 2))
-                cx = i * bw + bw / 2
-                p.fillRect(QRectF(cx - bw * .33, (h - bh) / 2, bw * .66, bh), on if cx <= x else off)
-            p.fillRect(QRectF(x - 1, 0, 2, h), QColor("#ffffff"))
+            played, ahead, bw = self._bar_pictures(w, h, on, off)
+            dpr = self.devicePixelRatioF()        # a bar is played when its middle is: cut between bars, on a whole pixel (in the gap)
+            cut = max(0.0, min(float(w), round((math.floor((x - bw / 2) / bw) + 1) * bw * dpr) / dpr))
+            if cut > 0:
+                p.save()
+                p.setClipRect(QRectF(0, 0, cut, h), Qt.IntersectClip)
+                p.drawPixmap(0, 0, played)
+                p.restore()
+            if cut < w:
+                p.save()
+                p.setClipRect(QRectF(cut, 0, w - cut, h), Qt.IntersectClip)
+                p.drawPixmap(0, 0, ahead)
+                p.restore()
+            p.fillRect(QRectF(x - 1, 0, 2, h), QColor("#ffffff" if clear else theme.TEXT))
         else:
             r = QRectF(0, h / 2 - 2, w, 4)
             p.setPen(Qt.NoPen)
@@ -305,8 +364,11 @@ class Seek(QAbstractSlider):
                 p.drawRoundedRect(QRectF(0, h / 2 - 2, x, 4), 2, 2)
             if self.dur > 0:
                 k = 6.5 if self._hover is not None or self._drag is not None or self.hasFocus() else 5
-                p.setBrush(QColor("#f4f4f6"))
+                p.setBrush(QColor("#f4f4f6" if clear else theme.KNOB))
+                if not clear:
+                    p.setPen(QPen(QColor(theme.BORDER_HOVER), 1))      # Light: white with an edge, apart from the accent
                 p.drawEllipse(QPointF(max(k, min(w - k, x)), h / 2), k, k)
+                p.setPen(Qt.NoPen)
         hx = self._hover if self._drag is None else x
         if hx is not None and self.dur > 0:
             text = clock(self._at(hx))
@@ -392,12 +454,12 @@ class Spectrum(QWidget):
         for k in (1, 2, 3):
             p.drawLine(0, h * k // 4, w, h * k // 4)
         bw = w / self.n
-        on = QColor(theme.ACCENT)
+        on, peak = QColor(theme.ACCENT), QColor(theme.pick("#ffffff", theme.TEXT))
         for i in range(self.n):
             x, bh = i * bw + bw * .14, self.level[i] * (h - 4)
             p.fillRect(QRectF(x, h - bh, bw * .72, bh), on)
             if self.top[i] > .01:
-                p.fillRect(QRectF(x, h - self.top[i] * (h - 4) - 2, bw * .72, 2), QColor("#ffffff"))
+                p.fillRect(QRectF(x, h - self.top[i] * (h - 4) - 2, bw * .72, 2), peak)
 
 
 class Meters(QWidget):
@@ -443,7 +505,12 @@ class Meters(QWidget):
             l, r = got[::2], got[1::2]
             a, b, x = sum(v * v for v in l), sum(v * v for v in r), sum(p * q for p, q in zip(l, r))
             self.corr += ((x / math.sqrt(a * b) if a * b > 1e-12 else 0.0) - self.corr) * .25
-        self.update()
+        shown = (tuple(self.now), tuple(self.top), tuple(self.rms), round(self.corr, 3))
+        if got or shown != self._shown:            # paused or quiet, once the bars have fallen: nothing to draw again
+            self._shown = shown
+            self.update()
+
+    _shown = None
 
     def paintEvent(self, _e):
         p = QPainter(self)
@@ -455,7 +522,7 @@ class Meters(QWidget):
             p.setPen(QColor(theme.TEXT_DIM))
             p.drawText(QRectF(0, y, 14, 16), Qt.AlignVCenter, "LR"[c])
             r = QRectF(18, y + 2, max(10, self.width() - 18 - 52), 12)
-            p.fillRect(r, QColor("#101012"))
+            p.fillRect(r, QColor(theme.WELL))
             p.fillRect(QRectF(r.left(), r.top(), r.width() * pos(self.now[c]), 12), QColor(BLUE))
             if self.rms[c] > -60:
                 p.fillRect(QRectF(r.left(), r.top() + 8, r.width() * pos(self.rms[c]), 4), QColor(255, 255, 255, 120))
@@ -466,7 +533,7 @@ class Meters(QWidget):
         # ---- below: the sound as a picture (up: the same in both, sideways: different), and numbers
         p.setRenderHint(QPainter.Antialiasing)
         box = QRectF(0, 52, 96, 96)
-        p.fillRect(box, QColor("#101012"))
+        p.fillRect(box, QColor(theme.WELL))
         p.setPen(QColor(255, 255, 255, 26))
         p.drawLine(box.topLeft(), box.bottomRight())
         p.drawLine(box.topRight(), box.bottomLeft())
@@ -475,9 +542,8 @@ class Meters(QWidget):
             c0 = box.center()
             p.setClipRect(box)
             p.setPen(QPen(QColor(142, 166, 255, 150), 1.5))
-            for k in range(0, len(self.dots), 2):
-                l, r = self.dots[k] / top, self.dots[k + 1] / top
-                p.drawPoint(QPointF(c0.x() + (r - l) * 32, c0.y() - (l + r) * 32))
+            d, cx, cy, k = self.dots, c0.x(), c0.y(), 32 / top     # all in one call: one call a dot cost more than the drawing
+            p.drawPoints(QPolygonF([QPointF(cx + (d[i + 1] - d[i]) * k, cy - (d[i] + d[i + 1]) * k) for i in range(0, len(d) - 1, 2)]))
             p.setClipping(False)
         x, w = 108.0, max(60.0, self.width() - 108.0)
         rows = (("Peak", f"{max(self.top):.1f} dB" if max(self.top) > -89 else "–"), ("RMS", f"{max(self.rms):.1f} dB" if max(self.rms) > -89 else "–"),
@@ -491,7 +557,7 @@ class Meters(QWidget):
         p.drawText(QRectF(x, 110, w, 16), Qt.AlignVCenter, "Left and right")
         p.drawText(QRectF(x, 110, w, 16), Qt.AlignVCenter | Qt.AlignRight, f"{self.corr:+.2f}")
         r = QRectF(x, 131, w, 8)
-        p.fillRect(r, QColor("#101012"))
+        p.fillRect(r, QColor(theme.WELL))
         m = r.center().x()
         e = m + self.corr * r.width() / 2
         p.fillRect(QRectF(min(m, e), r.top(), abs(e - m), 8), QColor(BLUE) if self.corr >= 0 else QColor("#e0605a"))
@@ -560,7 +626,7 @@ class PathView(QWidget):
             if not self.across and i + 1 < n:
                 p.setBrush(QColor(theme.BORDER))
                 p.drawRect(QRectF(x + 4, y + 14, 2, 36))
-            p.setBrush(QColor(KIND_COLOR[k]))
+            p.setBrush(QColor(kind_colour(k)))
             p.drawEllipse(QRectF(x, y + 4, 10, 10))
             p.setFont(bold)
             p.setPen(QColor(theme.TEXT))
@@ -585,7 +651,7 @@ class PathView(QWidget):
             if i + 1 < len(steps):
                 p.setBrush(QColor(theme.BORDER))
                 p.drawRect(QRectF(6, cy + 5, 2, rh - 10))
-            p.setBrush(QColor(KIND_COLOR[k]))
+            p.setBrush(QColor(kind_colour(k)))
             p.drawEllipse(QRectF(2, cy - 5, 10, 10))
             name = elide(a, bold, tw * .55)
             nw = QFontMetricsF(bold).horizontalAdvance(name)
@@ -598,25 +664,28 @@ class PathView(QWidget):
 
 
 class SignalButton(QToolButton):
-    """The way of the sound in a few words; a click shows all of it."""
+    """The signal path: a sign in the colour of what happens to the sound, with it in a few words where there's room; a click
+    shows all of it. It's there in every look, also while nothing plays."""
 
-    def __init__(self, player: MusicPlayer):
+    def __init__(self, player: MusicPlayer, over: bool = False):
         super().__init__()
         self.player = player
+        self.over = over          # on the Stage's bar or over a picture, which stay dark: Dark's colours in every look
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
-        self.setToolTip("The way of the sound")
+        self.setIconSize(QSize(16, 16))
+        self._words = True
+        self._text: str | None = None      # not yet told
+        self._kind = None
         self._timer = QTimer(self, interval=700, timeout=self.refresh)
         player.songChanged.connect(self.refresh)
         player.stateChanged.connect(self.refresh)
         player.settingsChanged.connect(lambda _k: self.refresh())
         if player.eq is not None:
             player.eq.changed.connect(self.refresh)
+        theme.notifier.changed.connect(self._restyle)
         self.clicked.connect(self._show)
-        self._kind = None
         self.refresh()
-        if not self.text():
-            self.hide()
 
     def showEvent(self, e):
         self._timer.start()
@@ -624,38 +693,87 @@ class SignalButton(QToolButton):
     def hideEvent(self, e):
         self._timer.stop()
 
+    def set_words(self, on: bool):
+        """The few words beside the sign, or the sign alone (where the room is short)"""
+        if on != self._words:
+            self._words = on
+            self._put_text()
+
+    def _put_text(self):
+        self.setText(self._text if self._words and self._text else "")
+        self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon if self.text() else Qt.ToolButtonIconOnly)
+
     def refresh(self):
         text, kind = self.player.signal_word()
-        if text != self.text():
-            self.setText(text)
-            self.setAccessibleName("Signal path: " + text)
-            self.setVisible(bool(text))
+        if text != self._text:
+            self._text = text
+            self._put_text()
+            name = "Signal path: " + (text or "nothing plays")
+            self.setAccessibleName(name)
+            self.setToolTip(name + (". Click for all of it." if text else ""))
+        kind = kind or "idle"
         if kind != self._kind:
             self._kind = kind
-            c = KIND_COLOR[kind]
-            self.setStyleSheet(f"QToolButton {{ color: {c}; background: transparent; border: 1px solid {QColor(c).darker(210).name()}; border-radius: 4px; padding: 5px 9px; font-size: 12px; }}"
-                               "QToolButton:hover { background: rgba(255,255,255,20); } QToolButton:focus { border-color: #ffffff; }")
+            self._restyle()
+
+    def _restyle(self):
+        kind = self._kind or "idle"
+        dark = self.over or theme.dark()
+        c = QColor(_KIND[kind][0] if self.over and not theme.HIGH else kind_colour(kind))
+        edge = c.darker(210) if dark else c.lighter(150)
+        hover = "rgba(255,255,255,20)" if dark else theme.HOVER
+        focus = "#ffffff" if self.over else theme.pick("#ffffff", theme.FOCUS)
+        self.setStyleSheet(f"QToolButton {{ color: {c.name()}; background: transparent; border: 1px solid {edge.name()}; border-radius: 4px; "
+                           f"padding: 4px 7px; font-size: 12px; }} QToolButton:hover {{ background: {hover}; }} "
+                           f"QToolButton:focus {{ border-color: {focus}; }}")
+        self.setIcon(self._sign(c))
+
+    @staticmethod
+    def _sign(c: QColor):
+        """The way of the sound, drawn: steps on a line, the last in the colour of what happens to it"""
+        from PySide6.QtGui import QIcon
+        pm = QPixmap(32, 32)
+        pm.setDevicePixelRatio(2)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        soft = QColor(c)
+        soft.setAlphaF(.55)
+        p.setPen(QPen(soft, 1.4, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(2.5, 8), QPointF(13, 8))
+        p.setPen(Qt.NoPen)
+        p.setBrush(soft)
+        p.drawEllipse(QPointF(3, 8), 1.9, 1.9)
+        p.drawEllipse(QPointF(7.8, 8), 1.9, 1.9)
+        p.setBrush(c)
+        p.drawEllipse(QPointF(12.8, 8), 2.7, 2.7)
+        p.end()
+        return QIcon(pm)
 
     def _show(self):
         m = QMenu(self)
         box = QWidget()
         l = QVBoxLayout(box)
         l.setContentsMargins(16, 12, 16, 12)
-        t = QLabel("The way of the sound")
+        t = QLabel("Signal path")
         t.setFont(font(14, QFont.DemiBold))
         l.addWidget(t)
         v = PathView(self.player)
         v.setFixedWidth(330)
         v.refresh()
         l.addWidget(v)
-        key = QLabel("  ".join(f'<span style="color:{KIND_COLOR[k]}">●</span> {KIND_WORD[k]}' for k in ("same", "changed", "less")))
+        key = QLabel("  ".join(f'<span style="color:{kind_colour(k)}">●</span> {KIND_WORD[k]}' for k in ("same", "changed", "less")))
         key.setFont(font(11))
         l.addWidget(key)
         a = QWidgetAction(m)
         a.setDefaultWidget(box)
         m.addAction(a)
         box.adjustSize()
-        m.popup(self.mapToGlobal(QPoint(0, -box.sizeHint().height() - 12)))
+        win = self.window()
+        if self.mapTo(win, QPoint(0, 0)).y() < win.height() / 2:      # near the top: below the button
+            m.popup(self.mapToGlobal(QPoint(0, self.height() + 6)))
+        else:
+            m.popup(self.mapToGlobal(QPoint(0, -box.sizeHint().height() - 12)))
 
 
 class LyricsView(QWidget):
@@ -667,6 +785,7 @@ class LyricsView(QWidget):
     def __init__(self, player: MusicPlayer, size: float = 25, stage: bool = False):
         super().__init__()
         self.player, self.size, self.stage = player, size, stage
+        self.themed = False      # on a panel of the look's own (Studio), not over a picture: its words in the look's colours
         self.setAccessibleName("Lyrics")
         self.setMouseTracking(True)
         self._y = self._to = 0.0
@@ -749,7 +868,17 @@ class LyricsView(QWidget):
                 self._anim.start()
             self.update()
         elif self.isVisible() and 0 <= i < len(self.player.lyrics.lines) and self.player.lyrics.lines[i].words:
+            self._update_line(i)
+
+    def _update_line(self, i: int):
+        """Word by word, only the line that's sung changes: only it is painted again (it was all of them, thirty times a second)"""
+        self._layout()
+        if self._anim.isActive() or self._hover >= 0 or not 0 <= i < len(self._rows):
             self.update()
+            return
+        y, rh, _, _ = self._rows[i]
+        top = self._top() + y
+        self.update(0, int(top) - 3, self.width(), int(rh) + 8)
 
     def _step(self):
         d = self._to - self._y
@@ -807,6 +936,11 @@ class LyricsView(QWidget):
         else:
             e.ignore()
 
+    def _ink(self, a: int) -> QColor:
+        c = QColor(theme.TEXT) if self.themed and not theme.dark() else QColor(255, 255, 255)
+        c.setAlpha(max(0, min(255, a)))
+        return c
+
     def paintEvent(self, _e):
         p = QPainter(self)
         p.setRenderHint(QPainter.TextAntialiasing)
@@ -815,7 +949,7 @@ class LyricsView(QWidget):
         if not ly:
             if not self.stage:
                 p.setFont(font(15))
-                p.setPen(QColor(255, 255, 255, 150))
+                p.setPen(self._ink(150))
                 p.drawText(self.rect(), Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap, (note or "No lyrics here.\n\nPut an .lrc or .txt "
                            "file with the song's name beside it, or have them in its tags; or right-click here to have them written "
                            "by listening, on this PC.") if self.player.now() else "")
@@ -839,7 +973,7 @@ class LyricsView(QWidget):
             a = (255 if now else 190 if far < 2 else 150 if far < 4 else 115) if ly.timed else 225
             if i == self._hover:
                 a = 255
-            c = QColor(255, 255, 255, max(0, int(a * max(0.0, fade))))
+            c = self._ink(int(a * max(0.0, fade)))
             p.setFont(f)
             words = ly.lines[i].words if now else []
             sung = 1.0
@@ -861,7 +995,7 @@ class LyricsView(QWidget):
                     p.setPen(c)
                     p.drawText(r, int(align | Qt.AlignVCenter), part)
                 else:
-                    p.setPen(QColor(255, 255, 255, int(c.alpha() * .5)))
+                    p.setPen(self._ink(int(c.alpha() * .5)))
                     p.drawText(r, int(align | Qt.AlignVCenter), part)
                     frac = max(0.0, min(1.0, (sung * total - passed) / max(1, len(part))))
                     tw = QFontMetricsF(f).horizontalAdvance(part)
@@ -869,7 +1003,9 @@ class LyricsView(QWidget):
                     if frac > 0:
                         p.save()
                         p.setClipRect(QRectF(x0 - 4, r.top(), tw * frac + 4, lh))
-                        p.setPen(QColor(255, 178, 138, c.alpha()) if frac < 1 else c)
+                        hot = QColor(theme.ACCENT_TEXT) if self.themed and not theme.dark() else QColor(255, 178, 138)
+                        hot.setAlpha(c.alpha())
+                        p.setPen(hot if frac < 1 else c)
                         p.drawText(r, int(align | Qt.AlignVCenter), part)
                         p.restore()
                 passed += len(part) + 1
@@ -877,7 +1013,7 @@ class LyricsView(QWidget):
                 tf = self._tr_font()
                 th = QFontMetricsF(tf).height() * 1.04
                 p.setFont(tf)
-                p.setPen(QColor(255, 255, 255, int(c.alpha() * .62)))
+                p.setPen(self._ink(int(c.alpha() * .62)))
                 ty = y + (lh * len(parts) if ly.lines[i].text else lh * .6)
                 for k, part in enumerate(self._rows[i][3]):
                     p.drawText(QRectF(0, ty + k * th, self.width(), th), int(align | Qt.AlignVCenter), part)
@@ -892,7 +1028,7 @@ class LyricsView(QWidget):
             if self.stage:
                 p.setPen(QColor(0, 0, 0, 150))
                 p.drawText(r.translated(0, 1), int(Qt.AlignHCenter | Qt.AlignVCenter), mark)
-            p.setPen(QColor(255, 255, 255, 150))
+            p.setPen(self._ink(150))
             p.drawText(r, int((Qt.AlignHCenter if self.stage else Qt.AlignRight) | Qt.AlignVCenter), mark)
 
 
@@ -1030,7 +1166,7 @@ class ScanBar(QWidget):
     def __init__(self, page, stage: bool = False):
         super().__init__()
         self.page = page
-        self.text = Elided("", 13, QFont.Normal, "#d4d7e6" if stage else theme.TEXT_DIM)
+        self.text = Elided("", 13, QFont.Normal, "#d4d7e6" if stage else "TEXT_DIM")
         self.stop = QPushButton("Stop")
         self.stop.setAccessibleName("Stop looking for music")
         self.stop.clicked.connect(page.stop_scan)
@@ -1148,21 +1284,23 @@ class MoreButton(QToolButton):
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         r = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
         on, hot, down = self.isChecked(), self.underMouse(), self.isDown()
-        fill = QColor(SELECT) if on else QColor(255, 255, 255, 14 if down else 20) if (hot or down) else QColor(0, 0, 0, 0)
+        lit = QColor(255, 255, 255, 14 if down else 20) if theme.dark() else QColor(theme.HOVER)
+        fill = QColor(theme.SELECT) if on else lit if (hot or down) else QColor(0, 0, 0, 0)
         if on and (hot or down):
-            fill = fill.lighter(118)
-        edge = QColor(theme.ACCENT) if on else QColor(theme.BORDER).lighter(140 if hot else 115)
+            fill = fill.lighter(118) if theme.dark() else fill.darker(104)
+        edge = QColor(theme.ACCENT) if on else QColor(theme.BORDER).lighter(140 if hot else 115) if theme.dark() \
+            else QColor(theme.BORDER).darker(125 if hot else 108)
         if on:
             edge.setAlpha(150)
         p.setPen(QPen(edge, 1))
         p.setBrush(fill)
         p.drawRoundedRect(r, 4, 4)
         if self.hasFocus():                     # the bar's buttons show the keyboard's place in white
-            p.setPen(QPen(QColor("#ffffff"), 2))
+            p.setPen(QPen(QColor(theme.pick("#ffffff", theme.FOCUS)), 2))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 3, 3)
         f, gf = self._fonts()
-        ink = QColor(SELECT_TEXT) if on else QColor(theme.TEXT)
+        ink = QColor(theme.SELECT_TEXT) if on else QColor(theme.TEXT)
         if not self.isEnabled():
             ink = QColor(theme.TEXT_DIM)
         p.setFont(f)
@@ -1184,10 +1322,14 @@ class MusicBar(QFrame):
         self.player, self.style_ = pl, style
         self.setObjectName("musicBar")
         stage = style == "stage"
-        bg = "rgba(6,7,16,214)" if stage else theme.PANEL
-        self.setStyleSheet(f"QFrame#musicBar {{ background: {bg}; border-top: 1px solid {'rgba(255,255,255,24)' if stage else theme.BORDER}; }}")
-        c = "#f2f3f8" if stage else theme.TEXT
-        dim = "#c3c7da" if stage else theme.TEXT_DIM
+        theme.styled(self, lambda: f"QFrame#musicBar {{ background: {'rgba(6,7,16,214)' if stage else theme.PANEL}; "
+                                   f"border-top: 1px solid {'rgba(255,255,255,24)' if stage else theme.BORDER}; }}")
+        if stage:
+            theme.keep_dark(self)      # over the Stage's scene: Dark's buttons and words in every look
+            theme.styled(self, lambda: (theme.dark_sheet() if theme.LIGHT and not theme.HIGH else "")
+                                       + "QFrame#musicBar { background: rgba(6,7,16,214); border-top: 1px solid rgba(255,255,255,24); }")
+        c = "#f2f3f8" if stage else "TEXT"
+        dim = "#c3c7da" if stage else "TEXT_DIM"
         self.cover = CoverView(page.covers, 56 if style != "studio" else 42)
         self.cover.setCursor(Qt.PointingHandCursor)
         self.cover.setToolTip("Now playing")
@@ -1210,23 +1352,24 @@ class MusicBar(QFrame):
         self.shuffle.customContextMenuRequested.connect(lambda at: page.shuffle_menu(self.shuffle.mapToGlobal(at)))
         self.prev = button("prev", "Previous song (Shift+P)", 38, 16, c)
         self.prev.clicked.connect(pl.previous)
-        self.playb = button("play", "Play (Space)", 44, 18, round_=True)
+        self.playb = button("play", "Play (Space)", 44, 18, round_=True, over=stage)
         self.playb.clicked.connect(pl.toggle)
         self.nextb = button("next", "Next song (Shift+N)", 38, 16, c)
         self.nextb.clicked.connect(pl.next)
         self.rep = button("repeat", "Repeat", 38, 15, dim)
         self.rep.setCheckable(True)
         self.rep.clicked.connect(self._on_repeat)
-        self.seek = Seek(wave=style == "studio", height=40 if style == "studio" else 18, back="#55555e" if style == "studio" else "#3a3a41")
+        self.seek = Seek(wave=style == "studio", height=40 if style == "studio" else 18,
+                         back="#3a3a41" if stage else ("#55555e", "#c4c4cc") if style == "studio" else ("#3a3a41", theme._LIGHT["TRACK"]))
         self.seek.sought.connect(pl.seek)
         f = font(12, mono=True)
         self.t0, self.t1 = QLabel("0:00"), QLabel("0:00")
         for t in (self.t0, self.t1):
             t.setFont(f)
-            t.setStyleSheet(f"color: {dim}; background: transparent;")
+            theme.styled(t, lambda: f"color: {theme.colour(dim)}; background: transparent;")
             t.setMinimumWidth(QFontMetricsF(f).horizontalAdvance("00:00.0" if style == "studio" else "0:00") + 4)
         self.t0.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.signal = SignalButton(pl)
+        self.signal = SignalButton(pl, over=stage)
         if style == "studio":       # Studio's now playing shows far more than lyrics: More, in and out of it
             self.lyr = MoreButton()
             self.lyr.clicked.connect(lambda: (page.toggle_now(), self.lyr.set_open(page.in_now)))
@@ -1318,8 +1461,9 @@ class MusicBar(QFrame):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         w = self.width()
-        for wid, need in ((self.signal, 1160), (self.slider, 1020), (self.lyr, 800), (self.eq, 740), (self.fx, 600), (self.vol, 640), (self.fav, 820), (self.shuffle, 720), (self.rep, 720)):
-            show = w >= need and not (wid is self.signal and not self.signal.text())
+        self.signal.set_words(w >= 1160)      # always there: the sign alone where the room is short
+        for wid, need in ((self.slider, 1020), (self.lyr, 800), (self.eq, 740), (self.fx, 600), (self.vol, 640), (self.fav, 820), (self.shuffle, 720), (self.rep, 720)):
+            show = w >= need
             if wid.isVisibleTo(self) != show:
                 wid.setVisible(show)
         self.leftw.setMinimumWidth(150 if w > 700 else 110)

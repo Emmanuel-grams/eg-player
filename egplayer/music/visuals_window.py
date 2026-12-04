@@ -40,10 +40,10 @@ class Float(QFrame):
         p.setRenderHint(QPainter.Antialiasing)
         path = QPainterPath()
         path.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 12, 12)
-        c = QColor(theme.PANEL_2)
+        c = QColor(theme.on_picture("PANEL_2"))
         c.setAlphaF(.94)
         p.fillPath(path, c)
-        p.setPen(QPen(QColor(theme.BORDER), 1))
+        p.setPen(QPen(QColor(theme.on_picture("BORDER")), 1))
         p.drawPath(path)
 
 
@@ -54,7 +54,8 @@ class VisualsWindow(QWidget):
         self.setWindowTitle("Visuals")
         self.setMinimumSize(480, 300)
         self.resize(1040, 640)
-        self.setStyleSheet("VisualsWindow { background: #000000; }")
+        # over the pictures: Dark's words and controls in every look
+        theme.styled(self, lambda: (theme.dark_sheet() if theme.LIGHT and not theme.HIGH else "") + "VisualsWindow { background: #000000; }")
         self.setAttribute(Qt.WA_StyledBackground)
         self.mode = str(self.qs.value("music/visual", "bars"))
         if self.mode not in dict(ALL) or (self.mode == "milkdrop" and not milkdrop.available()):

@@ -31,7 +31,8 @@ _PLAIN: dict[str, tuple[type, tuple | None]] = {
     "volume": (float, (0.0, 200.0)), "browser/size": (int, (150, 420)),
     "browser/sort": (str, ("newest", "name", "largest", "longest", "oldest")), "fullscreen/kind": (str, ("borderless", "exclusive")),
     "hwdec": (str, ("auto-safe", "auto-copy-safe", "no")), "quality": (str, ("high", "balanced", "fast")),
-    "view/on_top": (str, ("off", "playing", "always")), "window/windows_title_bar": (bool, None),
+    "view/on_top": (str, ("off", "playing", "always")), "window/windows_title_bar": (bool, None), "view/theme": (str, ("dark", "graphite", "midnight", "light", "system")),
+    "taskbar/buttons": (bool, None), "taskbar/progress": (bool, None), "taskbar/jump": (bool, None), "taskbar/count": (int, (1, 15)),
     "eq/on": (bool, None), "eq/headroom": (bool, None),
     "saver/on": (bool, None), "saver/paused": (bool, None), "saver/wait": (float, saver.WAITS),
     "saver/fill": (bool, None), "saver/intro": (str, saver.INTROS),
@@ -41,6 +42,7 @@ _PLAIN: dict[str, tuple[type, tuple | None]] = {
     "music/look": (int, (0, 1, 2)), "music/now": (int, (-1, 0, 1, 2)), "music/cover": (int, (90, 300)),
     "music/fx_on": (bool, None), "music/fx_match": (bool, None), "music/map": (str, ("genre", "folder")), "music/whole_pc": (bool, None), "music/leave": (bool, None),
     "music/order": (str, ("added", "title", "artist", "year", "played", "random")),
+    "music/zip_what": (str, ("heard", "as_is")),
 }
 _LISTS = ("library/folders", "recent")
 PLACES = ("library/", "music/folders", "music/whole_pc", "music/leave")    # where the media browser and the Music tab look

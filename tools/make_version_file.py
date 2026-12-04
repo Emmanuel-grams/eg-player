@@ -32,7 +32,8 @@ open(out, "w", encoding="utf-8").write(text)
 # the same for the DLLs (compiled in by build.ps1)
 c = ",".join(str(n) for n in nums)
 for rc_name, description, dll in (("egthumbs", "Lyrelight thumbnail provider", f"EGThumbs-{ver}.dll"),
-                                  ("egmedia", "Lyrelight media controls", "egmedia.dll")):
+                                  ("egmedia", "Lyrelight media controls", "egmedia.dll"),
+                                  ("egtaskbar", "Lyrelight on the taskbar", "egtaskbar.dll")):
     rc = f"""1 VERSIONINFO
 FILEVERSION {c}
 PRODUCTVERSION {c}

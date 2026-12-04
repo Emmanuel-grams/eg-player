@@ -174,13 +174,13 @@ class VideoDelegate(QStyledItemDelegate):
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         if hover or selected:
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#2d241f" if selected else theme.PANEL_2))
+            p.setBrush(QColor(theme.pick("#2d241f", theme.SOFT) if selected else theme.HOVER))
             p.drawRoundedRect(QRectF(cell).adjusted(2, 2, -2, -2), 9, 9)
 
         # picture
         path = QPainterPath()
         path.addRoundedRect(QRectF(pic), 6, 6)
-        p.fillPath(path, QColor("#0c0c0e"))
+        p.fillPath(path, QColor(theme.pick("#0c0c0e", "#e2e2e7")))
         preview = self.view.preview_picture(key)
         pm = preview or self.view.videos.thumb(key)
         if pm is not None:
@@ -193,7 +193,7 @@ class VideoDelegate(QStyledItemDelegate):
             p.drawPixmap(QRectF(pic.center().x() + .5 - w / 2, pic.center().y() + .5 - h / 2, w, h), pm, QRectF(pm.rect()))
             p.restore()
         else:
-            p.setPen(QColor("#4c4c54"))
+            p.setPen(QColor(theme.pick("#4c4c54", "#a3a3ab")))
             p.setFont(self._glyph_font)
             cloud, bad = v.cloud, key in self.view.videos.failed
             cloud = cloud or not sources.is_file(v.path)
@@ -897,6 +897,9 @@ class MediaBrowser(QWidget):
     def _forget_recent(self, path: str):
         rec = self.qs.value("recent", []) or []
         self.qs.setValue("recent", [p for p in ([rec] if isinstance(rec, str) else rec) if p != path])
+        bar = getattr(self.window(), "taskbar", None)
+        if bar is not None:
+            bar.recent_changed()
         self._fill(True)
 
     def _recent(self) -> list[Video]:

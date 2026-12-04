@@ -223,7 +223,7 @@ class LookupDialog(QDialog):
             for c, v in enumerate(vals):
                 it = QTableWidgetItem(v)
                 if t is None or sure < .6:
-                    it.setForeground(QColor("#ffb547"))
+                    it.setForeground(QColor(theme.pick("#ffb547", theme.WARN)))
                 m.setItem(k, c, it)
         fit = sum(t is not None for _, t, _ in self.pairs)
         self.status.setText(f"{got.title} ({got.year or 'no year'}): {fit} of {len(self.pairs)} songs fit a track."

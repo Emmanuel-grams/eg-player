@@ -856,9 +856,10 @@ static void dsp(Engine *e, double *buf, UINT32 n) {
             l *= e->vol_now * lg;
             r *= e->vol_now * rg;
         }
-        /* the peak guard: what's needed now, its minimum ahead, smoothly */
+        /* the peak guard, on every song: also one left as it is, whose own peaks may go over. What's needed now, its minimum
+         * ahead, smoothly; where nothing goes over, nothing is changed. */
         double need = 1;
-        if (!neutral && guard_on) {
+        if (guard_on) {
             e->hist[e->h_i][0] = l;
             e->hist[e->h_i][1] = r;
             double top = fabs(l) > fabs(r) ? fabs(l) : fabs(r);
@@ -917,7 +918,7 @@ static void dsp(Engine *e, double *buf, UINT32 n) {
     }
     e->sqn += n;
     e->guard_shown = worst < e->guard_shown ? worst : e->guard_shown + (1 - e->guard_shown) * 0.1;
-    e->neutral = neutral;
+    e->neutral = neutral && worst >= 1;   /* left as it is, unless the peak guard came in */
     meter_run(&e->meter[2], buf, (int)e->meter_n, rate);
 }
 

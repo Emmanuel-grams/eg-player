@@ -8,7 +8,6 @@ from PySide6.QtWidgets import (QDialog, QHBoxLayout, QHeaderView, QLabel, QProgr
 
 from . import defaultapp, theme
 
-OK_COLOR = QColor("#7fc99a")
 
 
 class DefaultPlayerDialog(QDialog):
@@ -100,7 +99,7 @@ class DefaultPlayerDialog(QDialog):
             ok = self._state[e] = defaultapp.is_ours(e)
             it.setText(0, f"{'✓' if ok else '  '}  .{e}")
             it.setText(1, "Lyrelight" if ok else defaultapp.app_name(e) or "—")
-            brush = QBrush(OK_COLOR) if ok else QBrush(QColor(theme.TEXT_DIM))
+            brush = QBrush(QColor(theme.pick("#7fc99a", theme.GOOD))) if ok else QBrush(QColor(theme.TEXT_DIM))
             it.setForeground(0, brush)
             it.setForeground(1, brush)
         done = sum(self._state.values())

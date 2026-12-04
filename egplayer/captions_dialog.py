@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabel, QProgressBar,
                                QPushButton, QRadioButton, QVBoxLayout)
 
-from . import captions
+from . import captions, theme
 
 
 def mb(n: int) -> str:
@@ -181,7 +181,7 @@ class CaptionsDialog(QDialog):
         self._update()
         if err:
             self.lbl.setText(err)
-            self.lbl.setStyleSheet("color: #ff6b5e;")
+            theme.styled(self.lbl, lambda: f"color: {theme.BAD};")
             self.lbl.show()
         else:
             self._done()

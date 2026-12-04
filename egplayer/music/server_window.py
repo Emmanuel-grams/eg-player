@@ -107,7 +107,7 @@ class AddServer(QDialog):
         lay.addLayout(form)
         self.warn = QLabel("")
         self.warn.setWordWrap(True)
-        self.warn.setStyleSheet("color: #f0b13c;")
+        theme.styled(self.warn, lambda: f"color: {theme.WARN};")
         self.warn.hide()
         lay.addWidget(self.warn)
         note = QLabel("The password goes to the server once, to get a key; it isn't kept.")

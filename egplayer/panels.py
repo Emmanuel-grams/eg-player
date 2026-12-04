@@ -20,9 +20,9 @@ THUMB = QSize(160, 90)
 
 def _placeholder(glyph: str) -> QPixmap:
     pm = QPixmap(THUMB)
-    pm.fill(QColor("#232327"))
+    pm.fill(QColor(theme.pick("#232327", "#e8e8ec")))
     p = QPainter(pm)
-    p.setPen(QColor("#55555d"))
+    p.setPen(QColor(theme.pick("#55555d", "#a3a3ab")))
     p.setFont(theme.icon_font(30) if theme.icon_families() else theme.ui_font(27))
     p.drawText(pm.rect(), Qt.AlignCenter, glyph)
     p.end()
@@ -149,7 +149,7 @@ class MediaPool(QWidget):
             return
         if not info.ok:
             it.setText(f"{info.name}\n⚠ {info.error[:40]}")
-            it.setForeground(QColor("#e07070"))
+            it.setForeground(QColor(theme.pick("#e07070", theme.BAD)))
             return
         meta = fmt_seconds(info.duration)
         if info.has_video:
@@ -172,7 +172,7 @@ class MediaPool(QWidget):
         if pm.isNull():
             return
         canvas = QPixmap(THUMB)
-        canvas.fill(QColor("#0d0d0f"))
+        canvas.fill(QColor(theme.pick("#0d0d0f", "#e2e2e7")))
         p = QPainter(canvas)
         sc = pm.scaled(THUMB, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         p.drawPixmap((THUMB.width() - sc.width()) // 2, (THUMB.height() - sc.height()) // 2, sc)

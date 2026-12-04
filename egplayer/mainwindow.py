@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QDialog, QFileDia
 
 import time
 
-from . import access, backup, captions, discs, fileassoc, fullscreen, motion, paths, power, saver, sources, theme, titlebar, tray, updater
+from . import access, backup, captions, discs, fileassoc, fullscreen, motion, paths, power, saver, sources, taskbar, theme, titlebar, tray, updater
 from .access import Access, Speaker
 from .backup_dialog import RestoreDialog
 from .browser import MediaBrowser, length_text
@@ -358,7 +358,7 @@ class MainWindow(QMainWindow):
         self.qs = QSettings(paths.APP_ID, paths.APP_ID)
         self.access = Access(self.qs, self)
         self.scale = access.wanted_scale(self.qs)  # what the program was started with
-        theme.set_contrast(QApplication.instance(), self.access.high_contrast)
+        theme.set_look(QApplication.instance(), theme.look_wanted(self.qs), self.access.high_contrast)
         self.setWindowTitle(paths.APP_NAME)
         self.resize(1440, 900)
         self.setAcceptDrops(True)
@@ -436,8 +436,10 @@ class MainWindow(QMainWindow):
         self._around_key = None
         self._around_has = (False, False)
         self.media_keys = MediaControls(self)
-        self._media_timer = QTimer(self, singleShot=True, interval=120, timeout=self._media_update)
+        self.taskbar = taskbar.Taskbar(self, self.qs)       # buttons under the preview, progress, the right-click list
+        self._media_timer = QTimer(self, singleShot=True, interval=120, timeout=self._now_changed)
         self._media_tick = QTimer(self, interval=5000, timeout=self._media_update)
+        self._taskbar_tick = QTimer(self, interval=1000, timeout=self._taskbar_update)
         self._media_shown: tuple = ()
         self._steps = 0                 # videos to go on or back, not done yet
         self._step_timer = QTimer(self, singleShot=True, interval=180, timeout=self._do_steps)
@@ -535,7 +537,7 @@ class MainWindow(QMainWindow):
         self.btn_update.setFocusPolicy(Qt.NoFocus)
         self.btn_update.setCursor(Qt.PointingHandCursor)
         self._set_update_badge(None)
-        self.btn_update.clicked.connect(self.check_updates)
+        self.btn_update.clicked.connect(self._on_update_badge)
         self.statusBar().addPermanentWidget(self.btn_update)
         self.statusBar().setSizeGripEnabled(False)
         self._update_info = None
@@ -571,6 +573,7 @@ class MainWindow(QMainWindow):
         self.applier.apply_general()
         access.make_keyboard(self)
         self._apply_access()
+        QApplication.styleHints().colorSchemeChanged.connect(self._on_colour_scheme)    # Windows' light or dark, for Same as Windows
         if self.enh["remember_queue"]:
             kept = [f for f in self.qstore.load() if sources.there(f)]
             if kept:
@@ -586,6 +589,8 @@ class MainWindow(QMainWindow):
         QApplication.setQuitOnLastWindowClosed(False)
         self.tray = tray.Tray(self)
         self._tray_keys()
+        self.tray.listen()                    # a click in the taskbar's list plays here
+        self.taskbar.recent_changed()         # the list as it is now, a moment after starting
         QTimer.singleShot(4000, self._auto_update_check)
 
     def open_given(self, files: list[str]):
@@ -641,7 +646,7 @@ class MainWindow(QMainWindow):
 
     def _build_actions(self):
         mb = _Menus(self)
-        self._chosen: dict[str, dict] = {"on_top": {}, "full": {}, "quality": {}, "hwdec": {}}   # menu choices, kept in step
+        self._chosen: dict[str, dict] = {"on_top": {}, "full": {}, "quality": {}, "hwdec": {}, "theme": {}}   # menu choices, kept in step
         # ---- File
         m = mb.addMenu("&File")
         self._act("&Open video…", self.open_dialog, "Ctrl+O", menu=m)
@@ -807,6 +812,15 @@ class MainWindow(QMainWindow):
             a.setChecked(self.qs.value("view/on_top", "off") == key)
             a.triggered.connect(lambda _=False, k=key: self._set_on_top(k))
             g_top.addAction(a)
+        lm = m.addMenu("T&heme")
+        g_look = QActionGroup(self)
+        for key, label in theme.LOOKS:
+            a = lm.addAction(label)
+            self._chosen["theme"][key] = a
+            a.setCheckable(True)
+            a.setChecked(theme.wanted(self.qs) == key)
+            a.triggered.connect(lambda _=False, k=key: self.set_theme(k))
+            g_look.addAction(a)
         self._act("Screen saver &now", self.toggle_saver, "Shift+S", menu=m)
         sv = m.addMenu("&Screen saver")
         sv.aboutToShow.connect(lambda: self._fill_saver_menu(sv))
@@ -1076,6 +1090,8 @@ class MainWindow(QMainWindow):
             sig.connect(self._media_touch)
         self.media.thumbReady.connect(self._media_touch)
         self.media_keys.pressed.connect(self._on_media_key)
+        self.taskbar.pressed.connect(self._on_taskbar_button)
+        self.taskbar.schemeChanged.connect(self._on_colour_scheme)
         self.media_keys.seekRequested.connect(self._on_media_seek)
         self.upnext.play.connect(self._advance)
         self.upnext.turnedOff.connect(lambda: (self.act_autoplay.setChecked(False), self._toggle_autoplay()))
@@ -1198,6 +1214,7 @@ class MainWindow(QMainWindow):
             s.set(p.look)
             p.lookChanged.connect(s.set)
             p.immersive.connect(self._on_immersive)
+            p.playlistsChanged.connect(self.taskbar.recent_changed)
             p.miniRequested.connect(self._music_mini)
             p.fullRequested.connect(self._music_fullscreen)
             p.saverRequested.connect(self.toggle_saver)
@@ -1861,6 +1878,7 @@ class MainWindow(QMainWindow):
             rec = [rec]
         rec.insert(0, path)
         self.qs.setValue("recent", rec[:15])
+        self.taskbar.recent_changed()
 
     def _fill_recent(self):
         self.recent_menu.clear()
@@ -1875,7 +1893,11 @@ class MainWindow(QMainWindow):
             self.recent_menu.addAction("(empty)").setEnabled(False)
         else:
             self.recent_menu.addSeparator()
-            self.recent_menu.addAction("Clear list", lambda: self.qs.setValue("recent", []))
+            self.recent_menu.addAction("Clear list", self._clear_recent)
+
+    def _clear_recent(self):
+        self.qs.setValue("recent", [])
+        self.taskbar.recent_changed()
 
     # ================================================================ mpv state → UI
     def fps(self) -> float:
@@ -2419,6 +2441,9 @@ class MainWindow(QMainWindow):
         return "mini" if self._mini.active else "full" if self.isFullScreen() else "window"
 
     def nativeEvent(self, kind, message):
+        bar = getattr(self, "taskbar", None)
+        if bar is not None and bar.native(int(message)):
+            return True, 0
         chrome = getattr(self, "chrome", None)
         if chrome is not None and chrome.framed:
             r = chrome.native(int(message))
@@ -2760,6 +2785,61 @@ class MainWindow(QMainWindow):
         if not self._media_timer.isActive() and not self._closing:
             self._media_timer.start()
 
+    def _now_changed(self):
+        self._media_update()
+        self._taskbar_update()
+
+    def _now_playing(self):
+        """What plays, for the taskbar: (music, moving, position, length, a song or video before, one after), or None"""
+        if self._music_first and self._music is not None and self._music.player.now() is not None:
+            pl = self._music.player
+            return True, pl.playing and not pl.paused, pl.pos, pl.duration, True, pl.queue.following(False) >= 0
+        v = self.viewer
+        if not v.has_file:
+            return None
+        source = self.mode == "source"
+        moving = not v.paused and not v.eof and not (source and self._broken == self.source_path)
+        before, after = self._around() if source and not self.act_editor.isChecked() else (False, False)
+        pos, dur = self._display_pos_dur()
+        return False, moving, pos, dur, before, after
+
+    def _taskbar_update(self):
+        if self._closing:
+            self._taskbar_tick.stop()
+            return
+        now = self._now_playing()
+        self.taskbar.show(now)
+        tick = now is not None and now[1] and self.taskbar.ticking()
+        if tick != self._taskbar_tick.isActive():
+            self._taskbar_tick.start() if tick else self._taskbar_tick.stop()
+
+    def _on_taskbar_button(self, what: str):
+        if what == "play":
+            now = self._now_playing()
+            what = "pause" if now is not None and now[1] else "play"
+        self._on_media_key(what)
+
+    def set_taskbar(self, key: str, on: bool):
+        """One of the taskbar's switches (taskbar.KEY_*)"""
+        self.qs.setValue(key, bool(on))
+        if key == taskbar.KEY_JUMP:
+            self.taskbar.recent_changed()
+        else:
+            self._taskbar_update()
+
+    def set_taskbar_count(self, n: int):
+        self.qs.setValue(taskbar.KEY_COUNT, max(taskbar.COUNTS[0], min(taskbar.COUNTS[1], int(n))))
+        self.taskbar.recent_changed()
+
+    def open_jump(self, files: list[str], playlist: int = 0):
+        """An item of the taskbar's list was clicked: a recent video, or a music playlist"""
+        if playlist:
+            self.show_music()
+            if self._music is not None:
+                self._music._play_playlist(playlist)
+        elif files:
+            self.open_given(files)
+
     def _media_update(self):
         mk, v = self.media_keys, self.viewer
         if self._closing:
@@ -3046,6 +3126,25 @@ class MainWindow(QMainWindow):
         self.saver.intro_kind = kind
 
     # ---- above the other windows
+    def set_theme(self, kind: str):
+        """Dark, Graphite, Midnight, Light or the same as Windows (theme.LOOKS)"""
+        self.qs.setValue(theme.KEY, kind)
+        self._tick("theme", kind)
+        self._apply_look()
+
+    def _apply_look(self, *_):
+        """The look wanted, with high contrast over it: as it's chosen, and as Windows changes between light and dark"""
+        if theme.set_look(QApplication.instance(), theme.look_wanted(self.qs), self.access.high_contrast):
+            for i, name in enumerate(("library", "video", "note")):
+                if i < self.tabs.count():
+                    self.tabs.setTabIcon(i, theme.glyph_icon(name))
+            self._menu_icons()
+            self._set_update_badge(self._update_info)
+
+    def _on_colour_scheme(self, *_):
+        if theme.wanted(self.qs) == "system":
+            self._apply_look()
+
     def _set_on_top(self, kind: str):
         self.qs.setValue("view/on_top", kind)
         self._tick("on_top", kind)
@@ -3108,13 +3207,7 @@ class MainWindow(QMainWindow):
         self.upnext.patience = a["patience"] if a["patience"] in ("normal", "long", "wait") else "normal"
         self.viewer.overlay.patience = 1.0 if a["patience"] == "normal" else 2.5
         self.single_keys.set(self.actions(), a["single_keys"])
-        if theme.set_contrast(QApplication.instance(), a.high_contrast):
-            for i, name in enumerate(("library", "video")):
-                self.tabs.setTabIcon(i, theme.glyph_icon(name))
-            self._menu_icons()
-            self._set_update_badge(self._update_info)
-            for w in QApplication.allWidgets():
-                w.update()
+        self._apply_look()
         self.applier.apply_captions()
         self.viewer.set_flash_guard(a["flash"])
         self._apply_enh()
@@ -4240,20 +4333,31 @@ class MainWindow(QMainWindow):
         b = self.btn_update
         if info is not None and info.is_newer:
             b.setText(f"  ↑  Update to {info.version}  ")
-            b.setToolTip(f"Lyrelight {info.version} is available (you have {paths.APP_VERSION}). Click to install.")
-            b.setStyleSheet(f"QToolButton {{ background: {theme.ACCENT}; color: #141414; font-weight: 600; "
-                            f"border-radius: 4px; padding: 1px 6px; }}")
+            b.setToolTip(f"Lyrelight {info.version} is available (you have {paths.APP_VERSION}). Click to download and install "
+                         f"it now, from GitHub: Lyrelight closes and opens again as {info.version}.")
+            theme.styled(b, lambda: f"QToolButton {{ background: {theme.ACCENT}; color: {theme.ON_ACCENT}; font-weight: 600; "
+                                    f"border-radius: 4px; padding: 1px 6px; }}")
         else:
             b.setText(f"v{paths.APP_VERSION}  ·  Check for updates")
             b.setToolTip("Check for a newer version of Lyrelight")
-            b.setStyleSheet(f"QToolButton {{ color: {theme.TEXT_DIM}; padding: 1px 6px; }}"
-                            f"QToolButton:hover {{ color: {theme.TEXT}; }}")
+            theme.styled(b, lambda: f"QToolButton {{ color: {theme.TEXT_DIM}; padding: 1px 6px; }}"
+                                    f"QToolButton:hover {{ color: {theme.TEXT}; }}")
 
-    def check_updates(self):
+    def _on_update_badge(self):
+        """The button at the bottom right: with a newer version found, one click updates; otherwise it looks"""
+        info = self._update_info
+        self.check_updates(info if info is not None and info.is_newer else None)
+
+    def check_updates(self, install: updater.UpdateInfo | None = None):
+        """The update window: it looks for a newer version, or with `install` (one found) downloads and installs it at once"""
+        if not isinstance(install, updater.UpdateInfo):     # a menu's or a button's "checked", passed along by Qt
+            install = None
         if self._update_dialog is not None:
             self._update_dialog.raise_()
+            if install is not None:
+                self._update_dialog.install_now(install)
             return
-        dlg = UpdateDialog(self.qs, self._prepare_update, self._set_updating, self._finish_update, self)
+        dlg = UpdateDialog(self.qs, self._prepare_update, self._set_updating, self._finish_update, self, install=install)
         dlg.available.connect(self._on_update_found)
         self._update_dialog = dlg
         dlg.finished.connect(lambda _=0: setattr(self, "_update_dialog", None))
@@ -4413,7 +4517,9 @@ class MainWindow(QMainWindow):
         self.media.shutdown()
         self._media_timer.stop()
         self._media_tick.stop()
+        self._taskbar_tick.stop()
         self.media_keys.stop()
+        self.taskbar.shutdown()
         self.viewer.shutdown()
         self.tray.shutdown()
         super().closeEvent(e)

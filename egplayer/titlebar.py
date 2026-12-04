@@ -195,7 +195,9 @@ class CaptionButton(QAbstractButton):
         p = QPainter(self)
         lit = self.hot or self.underMouse()
         down = self.down or self.isDown()
-        glyph = QColor(theme.TEXT if self.window().isActiveWindow() else theme.TEXT_DIM)
+        # by themselves they're over the video: Dark's colours in every look
+        c = theme.on_picture if getattr(self.parentWidget(), "floating", False) else lambda name: getattr(theme, name)
+        glyph = QColor(c("TEXT") if self.window().isActiveWindow() else c("TEXT_DIM"))
         back = None
         if self.kind == "close" and (lit or down):
             back, glyph = QColor(176, 39, 25) if down else QColor(196, 43, 28), QColor("#ffffff")     # Windows' own red
@@ -203,7 +205,7 @@ class CaptionButton(QAbstractButton):
             if theme.HIGH:
                 back, glyph = QColor(theme.ACCENT), QColor(theme.ON_ACCENT)
             else:
-                back = QColor(theme.PRESSED if down else theme.PANEL_2)
+                back = QColor(c("PRESSED") if down else c("HOVER"))
         if back is not None:
             p.fillRect(self.rect(), back)
         p.setFont(theme.icon_font(10))
@@ -231,7 +233,7 @@ class CaptionButtons(QWidget):
             return
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        c = QColor(theme.BG)
+        c = QColor(theme.on_picture("BG"))        # over the video: dark in every look
         c.setAlpha(255 if theme.HIGH else 225)
         r = QRectF(self.rect())
         path = QPainterPath()
@@ -296,8 +298,8 @@ class Chrome(QObject):
         if self.on:
             m = MARGINS(1, 1, 1, 1) if framed else MARGINS(0, 0, 0, 0)       # 1 px of Windows' frame: its shadow
             _dwm.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(m))
-            dark = wintypes.DWORD(1)
-            _dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(dark), ctypes.sizeof(dark))   # a dark window menu
+            dark = wintypes.DWORD(1 if theme.dark() else 0)
+            _dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(dark), ctypes.sizeof(dark))   # the window menu as the look
         else:
             m = MARGINS(0, 0, 0, 0)
             _dwm.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(m))

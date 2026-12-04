@@ -65,6 +65,7 @@ class MusicPage(QWidget):
     remasterChanged = Signal()        # what Remaster does with the song playing
     stemsChanged = Signal()           # how the song playing stands with its stems (split, being split...)
     traitsFound = Signal(str, int)    # a song's tempo, key and likeness were worked out
+    playlistsChanged = Signal()       # one was made, renamed or deleted (the taskbar's list shows them)
     _scanned = Signal(int, object)
     _opened = Signal(int, object, bool)
     _cd_read = Signal(int, str)       # a CD's track read into the cache (its number, its file)
@@ -166,6 +167,8 @@ class MusicPage(QWidget):
         self.carry_window = None          # copying to a phone or USB (carry_window.py)
         self.server_window = None         # music on your own server (server_window.py)
         self.server_cache = None          # its songs fetched to play (servers.Cache), once one plays
+        self.zipper = None                # folders exported as zips (folder_zip.py), once one is
+        self.zip_strip = None
         self.mini: MiniMusic | None = None
         self._toast = QLabel("", self)
         self._toast.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -867,6 +870,8 @@ class MusicPage(QWidget):
                 w.quitting = True
                 w.close()
         self.stop_cd()
+        if self.zipper is not None:       # a zip being made stops, and its part is taken away
+            self.zipper.shutdown()
         if self.server_cache is not None:
             self.server_cache.stop()
         self.books.save()
@@ -1903,6 +1908,7 @@ class MusicPage(QWidget):
         name, ok = QInputDialog.getText(self.window(), "New playlist", "Name:", text=name)
         if ok and name.strip():
             pid = self.lib.new_playlist(" ".join(name.split()))
+            self.playlistsChanged.emit()
             if uids:
                 self.lib.add_to_playlist(pid, uids)
             self._refresh("library")
@@ -1937,6 +1943,7 @@ class MusicPage(QWidget):
         name, ok = QInputDialog.getText(self.window(), "Playlist that fills itself", "Name:", text=text[:40])
         if ok and name.strip():
             pid = self.lib.new_playlist(" ".join(name.split()), json.dumps({"filter": text, "order": "artist", "limit": 0}, ensure_ascii=False))
+            self.playlistsChanged.emit()
             self._refresh("library")
             self.tell(f"Saved as “{name.strip()}”")
             return pid
@@ -1975,6 +1982,7 @@ class MusicPage(QWidget):
         m.addAction("Add to the queue", lambda: some(self.player.add))
         m.addAction("New playlist of it…", lambda: some(lambda r: self.new_playlist([x.uid for x in r], name)))
         m.addSeparator()
+        m.addAction("Export as a zip…", lambda: self.zip_folder(path))
         m.addAction("Open in File Explorer", lambda: os.startfile(path) if os.path.isdir(path) else self.tell("This folder isn't there now."))
         key = os.path.normcase(os.path.normpath(path))
         own = [f for f in self.folders if os.path.normcase(os.path.normpath(f)) == key]
@@ -1983,6 +1991,34 @@ class MusicPage(QWidget):
         elif not any((key + "\\").startswith(os.path.normcase(os.path.normpath(f)).rstrip("\\") + "\\") for f in self.folders):
             m.addAction("All of it is music", lambda: self.set_sources(self.folders + [path], self.whole_pc, self.leave_out)).setToolTip("Its sounds become songs, too")
         m.popup(at)
+
+    def zip_folder(self, path: str, to: str = ""):
+        """Every song in the folder and its subfolders, exported as Export is set (or the files as they are: Settings), into one zip
+        where it's asked for (`to`: there, without asking). It works in the background; a strip at the bottom shows how far."""
+        from . import folder_zip as fz
+        rows = self.folder_rows(path)
+        if not rows:
+            self.tell("There's no music in this folder now.")
+            return
+        name = os.path.basename(os.path.normpath(path)) or path
+        if not to:
+            to, _ = QFileDialog.getSaveFileName(self.window(), "Export the folder as a zip", os.path.join(fz.start_dir(self.qs), fz.safe(name) + ".zip"),
+                                                "Zip (*.zip)")
+            if not to:
+                return
+            if not to.lower().endswith(".zip"):
+                to += ".zip"
+            self.qs.setValue("music/zip_folder", os.path.dirname(os.path.abspath(to)))
+        to = os.path.normpath(to)
+        what = fz.what(self.qs)
+        root, rels = fz.plan(path, [r.path for r in rows])
+        st = fz.saved_settings(self.qs) if what == "heard" else None
+        songs = [(fz.song_of(self.lib, self.player, r), rel) for r, rel in zip(rows, rels)]
+        configure = (lambda e, song=None, st=st: self.player.configure(e, st.eq, st.fx, st.aids, song)) if st is not None else None
+        if self.zipper is None:
+            self.zipper = fz.Zipper(self)
+            self.zip_strip = fz.ZipStrip(self, self.zipper)
+        self.zipper.add(fz.Job(path, to, what, songs, root, st, configure))
 
     def _playlist_rows(self, pid: int):
         old = (self.browse.kind, self.browse.value, self.browse.text, set(self.browse.chips))
@@ -2008,6 +2044,7 @@ class MusicPage(QWidget):
         new, ok = QInputDialog.getText(self.window(), "Rename", "Name:", text=name)
         if ok and new.strip():
             self.lib.rename_playlist(pid, " ".join(new.split()))
+            self.playlistsChanged.emit()
             self._refresh("library")
 
     def _change_rule(self, pid, rule):
@@ -2025,6 +2062,7 @@ class MusicPage(QWidget):
     def _delete(self, pid, name):
         if QMessageBox.question(self.window(), "Delete", f"Delete the playlist “{name}”?\n\nThe songs stay where they are.") == QMessageBox.Yes:
             self.lib.delete_playlist(pid)
+            self.playlistsChanged.emit()
             if self.browse.kind == "playlist" and self.browse.value == pid:
                 self.browse.back = []
                 self.browse.go("albums")
@@ -2071,6 +2109,7 @@ class MusicPage(QWidget):
             return 0
         pid = self.lib.new_playlist(os.path.splitext(os.path.basename(f))[0])
         self.lib.add_to_playlist(pid, [rows[i].uid for i in ids if i in rows])
+        self.playlistsChanged.emit()
         self._refresh("library")
         self.tell(f"{count(len(ids), 'song')} of {len(files):,} found")
         return pid
@@ -2314,13 +2353,15 @@ class MusicPage(QWidget):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self._toast.move((self.width() - self._toast.width()) // 2, max(10, self.height() - 150))
+        if self.zip_strip is not None and self.zip_strip.isVisible():
+            self.zip_strip.place()
 
 
 class QueuePanel(slidepanel.SlidePanel):
     def __init__(self, page: MusicPage):
         super().__init__(page, "musicQueue", 380)
         self.page = page
-        self.setStyleSheet(f"QFrame#musicQueue {{ background: {theme.PANEL}; border-left: 1px solid {theme.BORDER}; }}")
+        theme.styled(self, lambda: f"QFrame#musicQueue {{ background: {theme.PANEL}; border-left: 1px solid {theme.BORDER}; }}")
         self.title = QLabel("Queue")
         self.title.setFont(font(16, QFont.DemiBold))
         self.info = QLabel("")
@@ -2433,7 +2474,7 @@ class MiniMusic(QWidget):
         self.setWindowIcon(QApplication.windowIcon())
         self.setFixedSize(400, 124)
         self.cover = CoverView(page.covers, 100, 5)
-        self.title, self.artist = Elided("", 14, QFont.DemiBold), Elided("", 12.5, QFont.Normal, theme.TEXT_DIM)
+        self.title, self.artist = Elided("", 14, QFont.DemiBold), Elided("", 12.5, QFont.Normal, "TEXT_DIM")
         self.seek = Seek(False, 16)
         self.seek.sought.connect(pl.seek)
         self.prev, self.playb, self.nextb = button("prev", "Previous song", 34, 14), button("play", "Play", 38, 16, round_=True), button("next", "Next song", 34, 14)

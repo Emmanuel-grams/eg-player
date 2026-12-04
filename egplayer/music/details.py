@@ -12,7 +12,7 @@ import time
 
 import mutagen
 from PySide6.QtCore import QObject, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QGuiApplication, QImage, QPainter
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QTextBrowser, QToolButton, QVBoxLayout, QWidget
 
 from .. import media, paths, theme
@@ -478,14 +478,55 @@ class SpectrumPicture(QWidget):
         self.setMinimumHeight(150)
         self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName("Picture of the song's frequencies")
-        player.positionChanged.connect(lambda _t: self.isVisible() and self.update())
+        self.setAttribute(Qt.WA_OpaquePaintEvent)      # it fills all of itself: what's under it isn't painted with it
+        self._x = None
+        self._still: tuple | None = None
+        player.positionChanged.connect(self._moved)
 
     def sizeHint(self):
         return QSize(280, 160)
 
     def set(self, img: QImage, rate: int, top: float, note: str = ""):
         self.img, self.rate, self.top, self.note = img, rate, top, note
+        self._still = None
         self.update()
+
+    def _moved(self, t: float):
+        """The line of what's heard: only its strip is painted again, and only when it has moved a little"""
+        d = self.player.duration
+        if not self.isVisible() or not d or self.img.isNull():
+            return
+        x = self.width() * t / d
+        if self._x is None or abs(x - self._x) * self.devicePixelRatioF() >= .25:
+            a, b = sorted((x, x if self._x is None else self._x))
+            self._x = x
+            self.update(int(a) - 2, 0, int(b - a) + 5, self.height())
+
+    def _picture(self) -> QPixmap:
+        """The picture with its scale, drawn once for a size (it was scaled again for each move of the line)"""
+        dpr = self.devicePixelRatioF()
+        key = (self.width(), self.height(), dpr, self.img.cacheKey(), self.rate)
+        if self._still is not None and self._still[0] == key:
+            return self._still[1]
+        pm = QPixmap(max(1, round(self.width() * dpr)), max(1, round(self.height() * dpr)))
+        pm.setDevicePixelRatio(dpr)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        r = QRectF(self.rect())
+        p.fillRect(r, QColor("#06070f"))
+        p.drawImage(r, self.img)
+        p.setFont(font(10.5, mono=True))
+        half = self.rate / 2
+        for k in (5, 10, 15, 20, 30, 40, 60, 80):
+            if k * 1000 < half * .97:
+                y = r.height() * (1 - k * 1000 / half)
+                p.setPen(QColor(255, 255, 255, 26))
+                p.drawLine(0, int(y), int(r.width()), int(y))
+                p.setPen(QColor(255, 255, 255, 150))
+                p.drawText(QRectF(3, y - 14, 60, 13), Qt.AlignVCenter, f"{k} kHz")
+        p.end()
+        self._still = (key, pm)
+        return pm
 
     def mousePressEvent(self, e):
         d = self.player.duration
@@ -501,16 +542,7 @@ class SpectrumPicture(QWidget):
             p.setPen(QColor(theme.TEXT_DIM))
             p.drawText(r, Qt.AlignCenter, self.note)
             return
-        p.drawImage(r, self.img)
-        p.setFont(font(10.5, mono=True))
-        half = self.rate / 2
-        for k in (5, 10, 15, 20, 30, 40, 60, 80):
-            if k * 1000 < half * .97:
-                y = r.height() * (1 - k * 1000 / half)
-                p.setPen(QColor(255, 255, 255, 26))
-                p.drawLine(0, int(y), int(r.width()), int(y))
-                p.setPen(QColor(255, 255, 255, 150))
-                p.drawText(QRectF(3, y - 14, 60, 13), Qt.AlignVCenter, f"{k} kHz")
+        p.drawPixmap(0, 0, self._picture())
         if self.player.duration:
             x = r.width() * self.player.pos / self.player.duration
             p.fillRect(QRectF(x - .75, 0, 1.5, r.height()), QColor(255, 255, 255, 200))
@@ -547,7 +579,7 @@ class DetailsPanel(QWidget):
             b.setText(t)
             b.setCheckable(True)
             b.setAutoExclusive(True)
-            b.setStyleSheet(f"QToolButton {{ border: 0; border-radius: 4px; padding: 4px 7px; color: {theme.TEXT_DIM}; background: transparent; }} QToolButton:checked {{ color: {theme.TEXT}; background: {theme.PANEL_2}; }}"
+            theme.styled(b, lambda: f"QToolButton {{ border: 0; border-radius: 4px; padding: 4px 7px; color: {theme.TEXT_DIM}; background: transparent; }} QToolButton:checked {{ color: {theme.TEXT}; background: {theme.PANEL_2}; }}"
                             f"QToolButton:hover {{ color: {theme.TEXT}; }} QToolButton:focus {{ border: 1px solid {theme.ACCENT}; }}")
             b.clicked.connect(lambda _=False, k=k: self.show_part(k))
             self.tabs[k] = b

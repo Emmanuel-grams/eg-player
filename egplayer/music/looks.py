@@ -20,7 +20,7 @@ from .side import Side, kids_of, tree_of
 from .shots import NAMES as SHOTS
 from .stage import StageMap, StageScene
 from .stagefx import FxLayer, slide
-from .ui import (SELECT, SELECT_TEXT, CoverView, Elided, MusicBar, PathView, ScanBar, Welcome, button, clock, context_menu, count, elide, font, long_time)
+from .ui import (CoverView, Elided, MusicBar, PathView, ScanBar, Welcome, button, clock, context_menu, count, elide, font, long_time)
 from .views import AlbumGrid, SongTable, TrackList, copies_word, describe
 
 BY_TEXT = {"genre": "By genre", "folder": "By folder", "energy": "Calm to lively"}
@@ -261,21 +261,21 @@ class RowDelegate(QStyledItemDelegate):
         p.setRenderHint(QPainter.Antialiasing)
         if sel or o.state & QStyle.State_MouseOver and not head:
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(SELECT if sel else theme.PANEL_2))
+            p.setBrush(QColor(theme.SELECT if sel else theme.HOVER))
             p.drawRoundedRect(r.adjusted(2, 0, -2, -1), 3, 3)
         f = font(11 if head else 13)
         p.setFont(f)
-        p.setPen(QColor(theme.TEXT_DIM if head else SELECT_TEXT if sel else theme.TEXT))
+        p.setPen(QColor(theme.TEXT_DIM if head else theme.SELECT_TEXT if sel else theme.TEXT))
         n = str(ix.data(Qt.UserRole + 1) or "")
         w = r.width() - 24
         if n:
             nf = font(12)
             p.setFont(nf)
-            p.setPen(QColor(SELECT_TEXT if sel else theme.TEXT_DIM))
+            p.setPen(QColor(theme.SELECT_TEXT if sel else theme.TEXT_DIM))
             p.drawText(r.adjusted(12, 0, -12, 0), int(Qt.AlignRight | Qt.AlignVCenter), n)
             w -= 12 + 8 * len(n)
             p.setFont(f)
-            p.setPen(QColor(SELECT_TEXT if sel else theme.TEXT))
+            p.setPen(QColor(theme.SELECT_TEXT if sel else theme.TEXT))
         p.drawText(r.adjusted(12, 6 if head else 0, -12, 0), int(Qt.AlignLeft | Qt.AlignVCenter), elide(str(ix.data() or ""), f, w))
 
 
@@ -348,11 +348,11 @@ class AlbumPanel(QFrame):
         self.album: tuple | None = None
         self.rows: list = []
         self.setObjectName("albumPanel")
-        self.setStyleSheet(f"QFrame#albumPanel {{ background: {theme.PANEL}; border: 1px solid {theme.BORDER}; border-radius: 6px; }}")
+        theme.styled(self, lambda: f"QFrame#albumPanel {{ background: {theme.PANEL}; border: 1px solid {theme.BORDER}; border-radius: 6px; }}")
         self.title = Elided("", 19, QFont.DemiBold)
-        self.info = Elided("", 13, QFont.Normal, theme.TEXT_DIM)
-        self.more = Elided("", 13, QFont.Normal, theme.TEXT_DIM)
-        self.gone = Elided("", 13, QFont.Normal, "#ffb547")
+        self.info = Elided("", 13, QFont.Normal, "TEXT_DIM")
+        self.more = Elided("", 13, QFont.Normal, "TEXT_DIM")
+        self.gone = Elided("", 13, QFont.Normal, "WARN")
         self.gone.hide()
         self.play = QPushButton("Play")
         self.play.setProperty("accent", True)
@@ -553,7 +553,15 @@ class QueueDelegate(QStyledItemDelegate):
         q = self.page.player.queue
         on = ix.row() == q.at
         past = ix.row() < q.at
-        bg = QColor(SELECT) if on else QColor(255, 255, 255, 34) if o.state & QStyle.State_Selected else QColor(255, 255, 255, 14) if o.state & QStyle.State_MouseOver else None
+        tint = 255 if self.view.clear or theme.dark() else 0
+        if on:
+            bg = QColor(theme.SELECT)
+        elif o.state & QStyle.State_Selected:
+            bg = QColor(tint, tint, tint, 34 if tint else 20)
+        elif o.state & QStyle.State_MouseOver:
+            bg = QColor(tint, tint, tint, 14 if tint else 10)
+        else:
+            bg = None
         if bg is not None:
             p.setPen(Qt.NoPen)
             p.setBrush(bg)
@@ -573,8 +581,8 @@ class QueueDelegate(QStyledItemDelegate):
         t = clock(r.duration)
         mono = font(12, mono=True)
         p.setFont(mono)
-        c = QColor(SELECT_TEXT if on else theme.TEXT)
-        dim = QColor(SELECT_TEXT if on else "#b4b8ca" if self.view.clear else theme.TEXT_DIM)
+        c = QColor(theme.SELECT_TEXT if on else theme.TEXT)
+        dim = QColor(theme.SELECT_TEXT if on else "#b4b8ca" if self.view.clear else theme.TEXT_DIM)
         p.setPen(dim)
         right = o.rect.adjusted(0, 0, -16, 0)
         p.drawText(right, int(Qt.AlignRight | Qt.AlignVCenter), t)
@@ -659,13 +667,13 @@ class LibraryLook(QWidget):
             c.setText(t)
             c.setCheckable(True)
             c.setCursor(Qt.PointingHandCursor)
-            c.setStyleSheet(f"QToolButton {{ border: 1px solid {theme.BORDER}; border-radius: 14px; padding: 4px 12px; background: {theme.PANEL}; color: {theme.TEXT}; }}"
-                            f"QToolButton:hover {{ background: {theme.PANEL_2}; }} QToolButton:checked {{ background: {SELECT}; color: {SELECT_TEXT}; border-color: {theme.ACCENT}; }}"
-                            f"QToolButton:focus {{ border-color: #ffffff; }}")
+            theme.styled(c, lambda: f"QToolButton {{ border: 1px solid {theme.BORDER}; border-radius: 14px; padding: 4px 12px; background: {theme.PANEL}; color: {theme.TEXT}; }}"
+                            f"QToolButton:hover {{ background: {theme.HOVER}; }} QToolButton:checked {{ background: {theme.SELECT}; color: {theme.SELECT_TEXT}; border-color: {theme.ACCENT}; }}"
+                            f"QToolButton:focus {{ border-color: {theme.FOCUS}; }}")
             c.clicked.connect(lambda on, k=k: self.b.set_chip(k, on))
             self.chip_buttons[k] = c
             self.chips.addWidget(c)
-        self.wrong = Elided("", 12, QFont.Normal, theme.TEXT_DIM)
+        self.wrong = Elided("", 12, QFont.Normal, "TEXT_DIM")
         self.chips.addWidget(self.wrong, 1)
         # ---- what's shown
         self.grid = AlbumGrid(page)
@@ -950,7 +958,7 @@ class FoldHead(QAbstractButton):
         hot = self.underMouse() or self.isDown()
         if hot:
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(theme.PANEL_2))
+            p.setBrush(QColor(theme.HOVER))
             p.drawRoundedRect(r.adjusted(2, 2, -2, -2), 4, 4)
         if self.hasFocus():
             p.setPen(QColor(theme.ACCENT))
@@ -984,7 +992,7 @@ def panel(title: str, *inside, right: QWidget | None = None, stretch: bool = Tru
     "summary": () -> words shown while it's closed, "changed": (on) -> None}"""
     f = QFrame()
     f.setObjectName("studioPanel")
-    f.setStyleSheet(f"QFrame#studioPanel {{ background: {theme.PANEL}; border: 1px solid {theme.BORDER}; border-radius: 4px; }}")
+    theme.styled(f, lambda: f"QFrame#studioPanel {{ background: {theme.PANEL}; border: 1px solid {theme.BORDER}; border-radius: 4px; }}")
     l = QVBoxLayout(f)
     l.setContentsMargins(0, 0, 0, 0)
     l.setSpacing(0)
@@ -1005,7 +1013,7 @@ def panel(title: str, *inside, right: QWidget | None = None, stretch: bool = Tru
     l.addLayout(h)
     line = QFrame()
     line.setFixedHeight(1)
-    line.setStyleSheet(f"background: {theme.BORDER};")
+    theme.styled(line, lambda: f"background: {theme.BORDER};")
     l.addWidget(line)
     for w in inside:
         l.addWidget(w, 1 if stretch else 0)
@@ -1052,14 +1060,14 @@ class StudioLook(QWidget):
             v.addWidget(lab)
             v.addWidget(l, 1)
             box.setObjectName("studioCol")
-            box.setStyleSheet(f"QWidget#studioCol {{ background: {theme.PANEL}; border-right: 1px solid {theme.BORDER}; border-bottom: 1px solid {theme.BORDER}; }}")
+            theme.styled(box, lambda: f"QWidget#studioCol {{ background: {theme.PANEL}; border-right: 1px solid {theme.BORDER}; border-bottom: 1px solid {theme.BORDER}; }}")
             top.addWidget(box)
         self.filter = SearchBox(self.b, "Filter, for example: format is lossless and rating at least 3", "Filter in {}, for example: format is lossless and rating at least 3")
         self.filter.setFont(font(13, mono=True))
         self.n = QLabel("")
         self.n.setProperty("dim", True)
         self.wrong = QLabel("")
-        self.wrong.setStyleSheet(f"color: {SELECT_TEXT};")
+        theme.styled(self.wrong, lambda: f"color: {theme.SELECT_TEXT};")
         self.wrong.hide()
         save, cols, helpb = QPushButton("Save as playlist"), QPushButton("Columns"), QPushButton("?")
         helpb.setFixedWidth(32)
@@ -1071,7 +1079,7 @@ class StudioLook(QWidget):
         self.save = save
         bar = QWidget()
         bar.setObjectName("studioBar")
-        bar.setStyleSheet(f"QWidget#studioBar {{ background: {theme.PANEL}; border-bottom: 1px solid {theme.BORDER}; }}")
+        theme.styled(bar, lambda: f"QWidget#studioBar {{ background: {theme.PANEL}; border-bottom: 1px solid {theme.BORDER}; }}")
         bl = QHBoxLayout(bar)
         bl.setContentsMargins(10, 7, 10, 7)
         bl.setSpacing(8)
@@ -1346,6 +1354,7 @@ class StageLook(QWidget):
 
     def __init__(self, page):
         super().__init__()
+        theme.keep_dark(self)       # over the scene: Dark's words and controls in every look
         self.page, self.b = page, page.browse
         self.scene = StageScene(page.player, above=True)
         self.scene.failed.connect(page.stage_failed)

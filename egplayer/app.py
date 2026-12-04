@@ -16,7 +16,7 @@ from PySide6.QtCore import QCoreApplication, QSettings, Qt, QTimer  # noqa: E402
 from PySide6.QtGui import QSurfaceFormat  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
-from . import access, appicon, motion, sources, theme, tray  # noqa: E402
+from . import access, appicon, motion, sources, taskbar, theme, tray  # noqa: E402
 
 
 _told: set[tuple] = set()
@@ -88,6 +88,10 @@ def main() -> int:
     args = sys.argv[1:]
     files = [sources.clean_link(a) if sources.is_link(a) else os.path.abspath(a) for a in args if not a.startswith("-")]
     startup = tray.STARTUP in args   # started by Windows, as you sign in
+    # an item of the taskbar's list: the Lyrelight that's open plays it
+    playlist = next((int(a[len(taskbar.PLAYLIST):]) for a in args if a.startswith(taskbar.PLAYLIST) and a[len(taskbar.PLAYLIST):].isdigit()), 0)
+    if taskbar.JUMP in args and tray.hand_over(files, jump=True, playlist=playlist):
+        return 0
     # a Lyrelight waiting in the notification area brings its window back instead (with nothing asked of it but files)
     if all(a == tray.STARTUP or not a.startswith("--") for a in args) and tray.hand_over(files, startup):
         return 0
@@ -104,6 +108,8 @@ def main() -> int:
         w.showMinimized()
     else:
         w.show()
+    if playlist:
+        QTimer.singleShot(0, lambda: w.open_jump([], playlist))
     if "--make-default" in sys.argv[1:]:  # the installer's "Make Lyrelight the default" checkbox
         QTimer.singleShot(800, lambda: w.show_default_dialog(auto=True))
     return app.exec()

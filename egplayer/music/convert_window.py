@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QProgressBar,
                                QPushButton, QRadioButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from .. import access, paths
+from .. import access, paths, theme
 from . import convert as cv
 from .ui import count, font
 
@@ -254,7 +254,7 @@ class ConvertWindow(QWidget):
 
     def _show(self, i: int, j: cv.Job):
         if j.error:
-            text, color = f"Not converted: {j.error}", "#ff6b5e"
+            text, color = f"Not converted: {j.error}", theme.BAD
         else:
             text = os.path.relpath(j.out, os.path.dirname(j.source.path)) if not self.inside.isChecked() else j.out
             text += "  ✓ the same to the sample" if j.checked else ""

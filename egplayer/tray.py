@@ -77,24 +77,26 @@ def start_how(qs) -> str:
 
 
 # ------------------------------------------------------------------------------------------- a second start
-def _pipe() -> str:
-    """This user's: another user on the PC has a Lyrelight of their own"""
+def _pipe(kind: str = "tray") -> str:
+    """This user's: another user on the PC has a Lyrelight of their own. kind: "tray", listened to while in the notification
+    area; "jump", the taskbar list's, listened to all the time."""
     who = f"{os.environ.get('USERDOMAIN', '')}\\{os.environ.get('USERNAME', '')}".lower()
-    return f"{paths.APP_ID}-tray-{hashlib.sha1(who.encode('utf-8', 'replace')).hexdigest()[:12]}"
+    return f"{paths.APP_ID}-{kind}-{hashlib.sha1(who.encode('utf-8', 'replace')).hexdigest()[:12]}"
 
 
-def hand_over(files: list[str], startup: bool = False) -> bool:
+def hand_over(files: list[str], startup: bool = False, jump: bool = False, playlist: int = 0) -> bool:
     """A Lyrelight waiting in the notification area takes over: its window comes back, with these files. True: it did. Only a
-    Lyrelight in the notification area listens, so with none there this costs nothing."""
+    Lyrelight in the notification area listens, so with none there this costs nothing. With jump (an item of the taskbar's
+    list was clicked) a Lyrelight with its window open takes over too; playlist: the music playlist to play."""
     s = QLocalSocket()
-    s.connectToServer(_pipe())
+    s.connectToServer(_pipe("jump" if jump else "tray"))
     if not s.waitForConnected(400):
         return False
     try:
         ctypes.windll.user32.AllowSetForegroundWindow(-1)   # ASFW_ANY: the one there may bring its window to the front
     except (AttributeError, OSError):
         pass
-    s.write(json.dumps({"files": list(files), "startup": bool(startup)}).encode("utf-8") + b"\n")
+    s.write(json.dumps({"files": list(files), "startup": bool(startup), "jump": bool(jump), "playlist": int(playlist)}).encode("utf-8") + b"\n")
     s.flush()
     got = b""
     while b"\n" not in got and s.waitForReadyRead(5000):
@@ -141,6 +143,7 @@ class Tray(QObject):
         self.menu: QMenu | None = None
         self._others: list[QWidget] = []     # the app's other windows, hidden with it
         self._server: QLocalServer | None = None
+        self._jump_server: QLocalServer | None = None
         self._ending = False                 # Windows is signing out or shutting down: closing closes
         self._tip = QTimer(self, interval=2000, timeout=self._update_tip)
         app = QApplication.instance()
@@ -230,6 +233,11 @@ class Tray(QObject):
             self._stop_listening()
             self.update()
 
+    def listen(self):
+        """From the start: a click in the taskbar's list (taskbar.py) plays in this Lyrelight"""
+        if self._jump_server is None:
+            self._jump_server = self._serve(_pipe("jump"))
+
     def quit(self):
         w = self.w
         if self.in_tray and w._asks_before_closing():
@@ -238,6 +246,9 @@ class Tray(QObject):
 
     def shutdown(self):
         self._stop_listening()
+        if self._jump_server is not None:
+            self._jump_server.close()
+            self._jump_server = None
         self._tip.stop()
         if self.icon is not None:
             self.icon.hide()
@@ -324,15 +335,17 @@ class Tray(QObject):
 
     # ---- a second start, while in the notification area
     def _listen(self):
-        if self._server is not None:
-            return
+        if self._server is None:
+            self._server = self._serve(_pipe())
+
+    def _serve(self, name: str) -> QLocalServer | None:
         srv = QLocalServer(self)
         srv.setSocketOptions(QLocalServer.UserAccessOption)
-        if not srv.listen(_pipe()):
+        if not srv.listen(name):
             srv.deleteLater()
-            return
-        srv.newConnection.connect(self._arrived)
-        self._server = srv
+            return None
+        srv.newConnection.connect(lambda: self._arrived(srv))
+        return srv
 
     def _stop_listening(self):
         if self._server is not None:
@@ -340,8 +353,8 @@ class Tray(QObject):
             self._server.deleteLater()
             self._server = None
 
-    def _arrived(self):
-        while self._server is not None and (c := self._server.nextPendingConnection()) is not None:
+    def _arrived(self, srv: QLocalServer):
+        while srv in (self._server, self._jump_server) and (c := srv.nextPendingConnection()) is not None:
             c.setParent(self)   # the server goes as soon as the window shows; the answer still has to get there
             c.setProperty("got", b"")
             c.readyRead.connect(lambda c=c: self._read(c))
@@ -362,12 +375,16 @@ class Tray(QObject):
             c.abort()
             return
         files = [f for f in (msg.get("files") or []) if isinstance(f, str)] if isinstance(msg, dict) else []
-        if isinstance(msg, dict) and msg.get("startup"):   # Windows starting it again: it's here already
+        jump = isinstance(msg, dict) and bool(msg.get("jump"))
+        playlist = msg.get("playlist") if isinstance(msg, dict) and isinstance(msg.get("playlist"), int) else 0
+        if isinstance(msg, dict) and msg.get("startup") and not jump:   # Windows starting it again: it's here already
             c.write(b"ok\n")
         else:
             self.show_window()   # first, so the new start can put it in front (Windows lets that one, not this one)
             c.write(f"ok {int(self.w.winId())} {os.getpid()}\n".encode())
-            if files:
+            if jump:
+                QTimer.singleShot(0, lambda: self.w.open_jump(files, playlist))
+            elif files:
                 QTimer.singleShot(0, lambda: self.w.open_given(files))
         c.flush()
         c.waitForBytesWritten(1000)

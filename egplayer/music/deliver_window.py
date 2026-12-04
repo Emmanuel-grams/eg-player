@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDoubleS
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QProgressBar, QPushButton, QScrollArea, QTabWidget,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from .. import access, paths
+from .. import access, paths, theme
 from . import deliver as dv
 from .ui import font
 
@@ -433,7 +433,7 @@ class DeliverWindow(QWidget):
                     if c == 0:
                         cell.setToolTip(r.path)
                     if c == 1:
-                        cell.setForeground(QColor({"Passes": "#4cd17a", "Notes": "#ffb547", "Fails": "#ff5a4c"}.get(r.verdict, "#aaaaaa")))
+                        cell.setForeground(QColor({"Passes": theme.pick("#4cd17a", theme.GOOD), "Notes": theme.pick("#ffb547", theme.WARN), "Fails": theme.pick("#ff5a4c", theme.BAD)}.get(r.verdict, theme.pick("#aaaaaa", theme.TEXT_DIM))))
                     if c == 5:
                         cell.setToolTip("\n".join(t for _, t in r.findings))
                     self.table.setItem(i, c, cell)

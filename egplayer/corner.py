@@ -54,16 +54,16 @@ class MenuButton(QAbstractButton):
         held = self.open or self.isDown()
         k = 1.0 if held else self._hot.value
         if k > 0:
-            back = QColor(theme.PRESSED if held else theme.PANEL_2)
+            back = QColor(theme.PRESSED if held else theme.HOVER)
             back.setAlphaF(k)
             p.setPen(Qt.NoPen)
             p.setBrush(back)
             p.drawRoundedRect(r, 6, 6)
         if self.hasFocus():
-            p.setPen(QPen(QColor(theme.ACCENT if theme.HIGH else "#ffffff"), 2))
+            p.setPen(QPen(QColor(theme.ACCENT if theme.HIGH else theme.pick("#ffffff", theme.FOCUS)), 2))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 5, 5)
-        ink = QColor(theme.ACCENT if held and theme.HIGH else "#ffffff" if held else theme.TEXT)
+        ink = QColor(theme.ACCENT if held and theme.HIGH else theme.pick("#ffffff", theme.TEXT) if held else theme.TEXT)
         if theme.icon_families():
             p.setPen(ink)
             p.setFont(theme.icon_font(16))
@@ -136,10 +136,11 @@ class CornerButton(QAbstractButton):
             edge, ink = _mix(QColor(255, 255, 255, 60), QColor(255, 255, 255, 110), k), QColor("#ffffff")
         else:
             back, edge = _mix(QColor(theme.PANEL), QColor(theme.PANEL_2), k), _mix(QColor(theme.BORDER), QColor(theme.TEXT_DIM), k)
-            ink = _mix(QColor(theme.TEXT), QColor("#ffffff"), k)
+            ink = _mix(QColor(theme.TEXT), QColor(theme.pick("#ffffff", theme.TEXT)), k)
         if self.isDown():
             back, ink = QColor(theme.ACCENT), QColor(theme.ON_ACCENT)
-        p.setPen(QPen(QColor("#ffffff"), 2) if self.hasFocus() else QPen(_mix(edge, QColor(theme.ACCENT), k), 1.2))
+        p.setPen(QPen(QColor("#ffffff" if self._clear else theme.pick("#ffffff", theme.FOCUS)), 2) if self.hasFocus()
+                 else QPen(_mix(edge, QColor(theme.ACCENT), k), 1.2))
         p.setBrush(back)
         p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
         p.setPen(ink)

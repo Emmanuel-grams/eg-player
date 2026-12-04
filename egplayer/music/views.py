@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QAbstractItemView, QAbstractScrollArea, QApplicati
 from .. import theme
 from .covers import drawn
 from .db import Row
-from .ui import SELECT, SELECT_TEXT, clock, context_menu, count, elide, font
+from .ui import clock, context_menu, count, elide, font
 
 # key: (title, width, right, what's shown, how it's sorted)
 COLUMNS = {
@@ -48,9 +48,9 @@ def draw_pill(p: QPainter, r: QRectF, n: int, opened: bool):
     p.save()
     p.setRenderHint(QPainter.Antialiasing)
     p.setPen(QPen(QColor(theme.ACCENT if opened else theme.BORDER), 1))
-    p.setBrush(QColor(SELECT if opened else theme.PANEL_2))
+    p.setBrush(QColor(theme.SELECT if opened else theme.PANEL_2))
     p.drawRoundedRect(r.adjusted(.5, .5, -.5, -.5), 9, 9)
-    p.setPen(QColor(SELECT_TEXT if opened else theme.TEXT_DIM))
+    p.setPen(QColor(theme.SELECT_TEXT if opened else theme.TEXT_DIM))
     p.setFont(font(11, QFont.DemiBold))
     p.drawText(r.adjusted(7, 0, -15, 0), int(Qt.AlignLeft | Qt.AlignVCenter), f"+{n}")
     if theme.icon_families():
@@ -260,21 +260,21 @@ class SongDelegate(QStyledItemDelegate):
         on = now is not None and now.path == r.path and now.sub == r.sub
         sel = bool(o.state & QStyle.State_Selected)
         if sel:
-            p.fillRect(o.rect, QColor("#33343b") if not on else QColor("#4a2c1b"))
+            p.fillRect(o.rect, QColor(theme.pick("#33343b", "#e2e2e8") if not on else theme.pick("#4a2c1b", "#f8d4c3")))
         elif on:
-            p.fillRect(o.rect, QColor(SELECT))
+            p.fillRect(o.rect, QColor(theme.SELECT))
         elif o.state & QStyle.State_MouseOver:
-            p.fillRect(o.rect, QColor(theme.PANEL_2))
+            p.fillRect(o.rect, QColor(theme.HOVER))
         elif ix.row() % 2:
             p.fillRect(o.rect, QColor(theme.PANEL))
         copy = r.id in m.under
-        c = QColor(SELECT_TEXT if on else theme.TEXT_DIM if copy else theme.TEXT)
+        c = QColor(theme.SELECT_TEXT if on else theme.TEXT_DIM if copy else theme.TEXT)
         rect = o.rect.adjusted(10, 0, -10, 0)
         if key == "rating":
             p.setRenderHint(QPainter.Antialiasing)
             p.setPen(Qt.NoPen)
             for k in range(5):
-                p.setBrush(QColor(SELECT_TEXT if k < (r.rating or 0) else "#45454d"))
+                p.setBrush(QColor(theme.SELECT_TEXT if k < (r.rating or 0) else theme.pick("#45454d", "#c4c4cc")))
                 p.drawEllipse(QPointF(rect.left() + 5 + k * 13, rect.center().y() + 1), 3.6, 3.6)
             return
         if key == "fav":
@@ -292,7 +292,7 @@ class SongDelegate(QStyledItemDelegate):
         f = font(12, mono=True) if key in MONO else font(13, QFont.DemiBold if key == "title" and not copy else QFont.Normal)
         p.setFont(f)
         if key in MONO or key in ("album", "genre", "composer"):
-            c = QColor(SELECT_TEXT if on else theme.TEXT_DIM)
+            c = QColor(theme.SELECT_TEXT if on else theme.TEXT_DIM)
         if r.error and key == "title":
             c = QColor(theme.TEXT_DIM)
         if key == "title":
@@ -303,7 +303,7 @@ class SongDelegate(QStyledItemDelegate):
                 draw_pill(p, pr, n, r.id in m.opened)
                 rect.setRight(pr.left() - 6)
             if self.page.lib.is_held(r):
-                rect.setRight(draw_held(p, rect.right(), rect.top(), rect.height(), QColor(SELECT_TEXT if on else theme.TEXT_DIM)))
+                rect.setRight(draw_held(p, rect.right(), rect.top(), rect.height(), QColor(theme.SELECT_TEXT if on else theme.TEXT_DIM)))
             if copy:      # under the song it's a copy of
                 p.setPen(QPen(QColor(theme.BORDER), 1))
                 x, y = rect.left() + 4, rect.center().y()
@@ -359,7 +359,7 @@ class SongTable(QTableView):
         page.player.songChanged.connect(self.viewport().update)
         page.player.stateChanged.connect(self.viewport().update)
         page.player.ratingChanged.connect(self.m.changed_rows)
-        self.setStyleSheet(f"QTableView {{ background: {theme.BG}; border: 0; outline: 0; }} QHeaderView::section {{ background: {theme.PANEL_2}; color: {theme.TEXT_DIM}; border: 0;"
+        theme.styled(self, lambda: f"QTableView {{ background: {theme.BG}; border: 0; outline: 0; }} QHeaderView::section {{ background: {theme.PANEL_2}; color: {theme.TEXT_DIM}; border: 0;"
                            f" border-bottom: 1px solid {theme.BORDER}; padding: 5px 10px; font-weight: 600; font-size: 12px; }} QHeaderView {{ background: {theme.PANEL_2}; }}")
         self.restore()
 
@@ -753,7 +753,8 @@ class TrackList(QWidget):
             p.setOpacity(k)
             q.translate((1 - k) ** 2 * 46, 0)
             on = now is not None and now.path == r.path and now.sub == r.sub
-            bg = QColor(SELECT) if on else QColor(255, 255, 255, 26) if i in self.sel else QColor(255, 255, 255, 12) if i == self.hover else None
+            tint = 255 if self.clear or theme.dark() else 0
+            bg = QColor(theme.SELECT) if on else QColor(tint, tint, tint, 26 if tint else 18) if i in self.sel else QColor(tint, tint, tint, 12 if tint else 10) if i == self.hover else None
             if bg is not None:
                 p.setPen(Qt.NoPen)
                 p.setBrush(bg)
@@ -762,8 +763,8 @@ class TrackList(QWidget):
                 p.setPen(QPen(QColor(theme.ACCENT), 1))
                 p.setBrush(Qt.NoBrush)
                 p.drawRoundedRect(q.adjusted(.5, .5, -.5, -.5), 3, 3)
-            c = QColor(SELECT_TEXT) if on else QColor("#f0f1f7" if self.clear else theme.TEXT)
-            d = QColor(SELECT_TEXT) if on else dim
+            c = QColor(theme.SELECT_TEXT) if on else QColor("#f0f1f7" if self.clear else theme.TEXT)
+            d = QColor(theme.SELECT_TEXT) if on else dim
             p.setPen(d)
             if on:
                 p.setFont(theme.icon_font(11))
@@ -1069,7 +1070,7 @@ class AlbumGrid(QAbstractScrollArea):
                 p.drawText(QRectF(q.x() - 15, q.y() - 17, 33, 34), Qt.AlignCenter, theme.ICONS["play"])
             on = now is not None and now.album_id == a[0]
             p.setFont(bold)
-            p.setPen(QColor(SELECT_TEXT if on else theme.TEXT))
+            p.setPen(QColor(theme.SELECT_TEXT if on else theme.TEXT))
             p.drawText(QRectF(c.left(), c.bottom() + 6, c.width(), 18), int(Qt.AlignVCenter), elide(a[1], bold, c.width()))
             p.setFont(small)
             p.setPen(QColor(theme.TEXT_DIM))

@@ -11,14 +11,14 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDia
 from .. import access, motion, slidepanel, theme
 from . import enhance as fx
 from .tags import fold
-from .ui import SELECT, button, count, elide, font
+from .ui import button, count, elide, font
 
 KEY = Qt.UserRole
 
 
 def switch(p: QPainter, r: QRectF, on: bool):
     p.setPen(Qt.NoPen)
-    p.setBrush(QColor(theme.ACCENT) if on else QColor("#4a4a52"))
+    p.setBrush(QColor(theme.ACCENT if on else theme.OFF))
     p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
     p.setBrush(QColor("#ffffff"))
     d = r.height() - 4
@@ -47,7 +47,7 @@ class FxDelegate(QStyledItemDelegate):
         on = item is not None and item.on
         if o.state & (QStyle.State_Selected | QStyle.State_MouseOver) or on:
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(SELECT) if on else QColor(theme.PANEL_2))
+            p.setBrush(QColor(theme.SELECT) if on else QColor(theme.PANEL_2))
             p.drawRoundedRect(r.adjusted(4, 1, -4, -1), 5, 5)
         if o.state & QStyle.State_Selected and self.parent().hasFocus():
             p.setPen(QPen(QColor(theme.ACCENT), 1))
@@ -65,7 +65,7 @@ class FxDelegate(QStyledItemDelegate):
         p.setPen(QColor(theme.TEXT_DIM))
         p.drawText(QRectF(r.left() + 56, r.top() + 24, w, 18), int(Qt.AlignVCenter), elide(e.text, s, w))
         p.setFont(theme.icon_font(14))
-        p.setPen(QColor(theme.ACCENT) if star else QColor(255, 255, 255, 60))
+        p.setPen(QColor(theme.ACCENT) if star else QColor(255, 255, 255, 60) if theme.dark() else QColor(0, 0, 0, 70))
         p.drawText(QRectF(r.right() - 42, r.top(), 34, r.height()), Qt.AlignCenter, theme.ICONS["star_on" if star else "star"])
 
 
@@ -151,7 +151,7 @@ class Card(QFrame):
         self.panel, self.key = panel, key
         e = fx.find(key)
         self.setObjectName("fxCard")
-        self.setStyleSheet(f"QFrame#fxCard {{ background: {theme.PANEL_2}; border: 1px solid {theme.BORDER}; border-radius: 6px; }}")
+        theme.styled(self, lambda: f"QFrame#fxCard {{ background: {theme.PANEL_2}; border: 1px solid {theme.BORDER}; border-radius: 6px; }}")
         self.on = QCheckBox(fx.title_of(key))
         self.on.setFont(font(13, QFont.DemiBold))
         self.on.clicked.connect(self._on)
@@ -267,7 +267,7 @@ class FxPanel(slidepanel.SlidePanel):
         super().__init__(page, "musicFx", 470)
         self.page, self.player = page, page.player
         self.fx: fx.Enhancements = page.player.fx
-        self.setStyleSheet(f"QFrame#musicFx {{ background: {theme.PANEL}; border-left: 1px solid {theme.BORDER}; }}")
+        theme.styled(self, lambda: f"QFrame#musicFx {{ background: {theme.PANEL}; border-left: 1px solid {theme.BORDER}; }}")
         title = QLabel("Enhancements")
         title.setFont(font(16, QFont.DemiBold))
         self.info = QLabel("")
@@ -311,7 +311,7 @@ class FxPanel(slidepanel.SlidePanel):
             b.setText(t)
             b.setCheckable(True)
             b.setAutoExclusive(True)
-            b.setStyleSheet(f"QToolButton {{ border: 0; border-radius: 5px; padding: 6px 14px; font-weight: 600; color: {theme.TEXT_DIM}; }} QToolButton:checked {{ color: {theme.TEXT}; background: {theme.PANEL_2}; }}"
+            theme.styled(b, lambda: f"QToolButton {{ border: 0; border-radius: 5px; padding: 6px 14px; font-weight: 600; color: {theme.TEXT_DIM}; }} QToolButton:checked {{ color: {theme.TEXT}; background: {theme.PANEL_2}; }}"
                             f"QToolButton:hover {{ color: {theme.TEXT}; }} QToolButton:focus {{ border: 1px solid {theme.ACCENT}; }}")
             b.clicked.connect(lambda _=False, i=i: self.show_tab(i))
             self.tabs.append(b)
@@ -373,8 +373,8 @@ class FxPanel(slidepanel.SlidePanel):
         self.sets.setFrameShape(QFrame.NoFrame)
         self.sets.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.sets.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        self.sets.setStyleSheet("QListWidget { background: transparent; border: 0; outline: 0; } QListWidget::item { padding: 8px 10px; border-radius: 5px; }"
-                                f"QListWidget::item:hover {{ background: {theme.PANEL_2}; }} QListWidget::item:selected {{ background: {SELECT}; color: {theme.TEXT}; border: 0; }}")
+        theme.styled(self.sets, lambda: "QListWidget { background: transparent; border: 0; outline: 0; } QListWidget::item { padding: 8px 10px; border-radius: 5px; }"
+                                f"QListWidget::item:hover {{ background: {theme.HOVER}; }} QListWidget::item:selected {{ background: {theme.SELECT}; color: {theme.TEXT}; border: 0; }}")
         self.sets.setTextElideMode(Qt.ElideNone)
         self.sets.itemClicked.connect(self._use)
         self.sets.itemActivated.connect(self._use)

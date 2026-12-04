@@ -117,9 +117,10 @@ your preferences.
 
 The status bar shows **v1.x.y · Check for updates** at the bottom right. Lyrelight also checks quietly
 each time it starts. When a newer version exists, the button turns orange and reads
-**↑ Update to x.y.z**. Click it, then **Download and install**. The installer is SHA-256 verified,
-then Lyrelight closes, updates and starts again by itself. *Help → Check for updates…* opens the same
-dialog.
+**↑ Update to x.y.z**. One click is all it takes: Lyrelight downloads the new installer from GitHub,
+verifies it (SHA-256), installs it, and closes and starts again as the new version by itself. The update
+window shows how far the download is and can cancel it. *Help → Check for updates…* opens the same
+window to look for a new version; there, **Download and install** does the same.
 
 Updates come from this repository's
 [GitHub Releases](https://github.com/Emmanuel-grams/lyrelight/releases), so every PC with Lyrelight
@@ -368,8 +369,8 @@ reads files: they're changed only when you save in the tag editor, and never mov
   it, or **ASIO** with the driver of your sound device: which of its outputs take left and right, the buffer's size, how late the
   sound is (the driver's own figure), the driver's own settings. Exclusive and ASIO take each song's rate where the device has it
   (ASIO otherwise a multiple of it, such as 88.2 kHz for 44.1), or keep the device's own and convert the song. The rest is worked out in 64 bits: equalizer, parametric filters (files of AutoEq,
-  Equalizer APO or REW, for each output on its own), loudness (ReplayGain, or measured once a song has been played), crossfeed for headphones, balance, mono, speed and pitch, overlapping songs. A peak guard keeps what you change from
-  distorting, and says what it did; switched off, what goes over is counted. Dither to the device's bits (none, TPDF, or shaped away
+  Equalizer APO or REW, for each output on its own), loudness (ReplayGain, or measured once a song has been played), crossfeed for headphones, balance, mono, speed and pitch, overlapping songs. A peak guard, on every song, keeps what you change from
+  distorting and catches songs whose own peaks go over (where nothing does, the sound is left as it is), and says what it did; switched off, what goes over is counted. Dither to the device's bits (none, TPDF, or shaped away
   from 1–6 kHz) and the converter's quality (FFmpeg's own, or soxr at 20, 28 or 33 bits) are yours to choose. *Music → Sound*, the
   sliders in the bar, or Settings.
   ASIO was built and tested against a pretend driver of our own (every kind of sample a driver may want, bit for bit; resets, rate
@@ -473,6 +474,12 @@ reads files: they're changed only when you save in the tag editor, and never mov
   Settings), choosing among kinds of preset if you like. It asks before it starts the first time, as some presets flash, and dims
   flashing as the flash guard does unless you switch that off; a preset that fails is noted and never chosen again, and never
   stops the music. The presets have no licence (see *Licence* below).
+- **A folder as a zip**: right-click a folder (the Library's list of folders, or the Stage's map) and choose *Export as a zip*,
+  then where the zip goes. Every song in the folder and its subfolders is exported as the Export window is set (format,
+  loudness, enhancements, tags, names), one at a time and straight into the zip, so it needs room for only one song beside it;
+  or, as chosen in *Settings → Music*, the files go in as they are, with their covers and lyrics. Subfolders stay subfolders.
+  It works in the background, with a strip at the bottom showing how far it is and a Stop button; the zip has a name of its own
+  until it's whole, and nothing is left behind when it's stopped.
 - **Copy to a phone or USB** (*Music → Copy to a phone or USB*, or right-click songs): songs, liked songs and playlists onto a USB
   drive, a memory card, a phone or any folder, as they are where it plays them (everything, a phone's usual formats, a car's, or MP3
   only) and converted where it doesn't, lossless songs made smaller if you like, named by a pattern, the playlists as .m3u8 too.
