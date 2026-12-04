@@ -229,6 +229,7 @@ class Seek(QAbstractSlider):
         self.wave, self.back = wave, back
         self.data = b""
         self.dur = self.pos = 0.0
+        self._shown = 0.0                   # where the playhead was last asked to be painted
         self._hover: float | None = None
         self._drag: float | None = None
         self._grown = 0.0
@@ -249,10 +250,12 @@ class Seek(QAbstractSlider):
             super().sliderChange(change)
 
     def set_pos(self, t: float):
-        old, self.pos = self.pos, t
+        """Painted again once the playhead has moved .4 px from where it was last painted. Measured from the last set
+        position instead, a long song never moved: thirty steps a second are each far less than .4 px."""
+        self.pos = t
         if self._drag is None:
-            if abs(t - old) * self.width() > .4 * max(.1, self.dur) or t < old:
-                self._moved(old, t)
+            if abs(t - self._shown) * self.width() > .4 * max(.1, self.dur) or t < self._shown:
+                self._moved(self._shown, t)
             if not self.hasFocus() or abs(self.value() / 1000 - t) > 4:  # a screen reader would read every second
                 self.blockSignals(True)
                 self.setValue(int(t * 1000))
@@ -261,6 +264,7 @@ class Seek(QAbstractSlider):
     def _moved(self, a: float, b: float):
         """Only the strip the playhead, the knob or a bar's colour changed in is painted again, not the whole bar and what's
         under it"""
+        self._shown = b
         if self.dur <= 0:
             self.update()
             return
@@ -314,7 +318,7 @@ class Seek(QAbstractSlider):
     def mouseReleaseEvent(self, e):
         if self._drag is not None and e.button() == Qt.LeftButton:
             t, self._drag = self._drag, None
-            self.pos = t
+            self.pos = self._shown = t
             self.sought.emit(t)
             self.update()
 
