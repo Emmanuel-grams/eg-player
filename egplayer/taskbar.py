@@ -5,7 +5,7 @@ The work is done in egtaskbar.dll (shell/egtaskbar.c). Windows tells the window 
 WM_COMMAND, read here from the window's nativeEvent; nothing runs on Windows' threads. The list is written on a thread of
 its own, as Windows keeps it in files.
 
-A click on an item of the list starts Lyrelight with --jump: the Lyrelight that's open plays it (tray.hand_over), or a new
+A click on an item of the list starts Lyrelight with --jump: the Lyrelight that's open plays it (tray.to_the_open_one), or a new
 one starts with it.
 """
 from __future__ import annotations

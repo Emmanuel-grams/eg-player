@@ -90,11 +90,13 @@ def main() -> int:
     startup = tray.STARTUP in args   # started by Windows, as you sign in
     # an item of the taskbar's list: the Lyrelight that's open plays it
     playlist = next((int(a[len(taskbar.PLAYLIST):]) for a in args if a.startswith(taskbar.PLAYLIST) and a[len(taskbar.PLAYLIST):].isdigit()), 0)
-    if taskbar.JUMP in args and tray.hand_over(files, jump=True, playlist=playlist):
+    jump = taskbar.JUMP in args
+    plain = all(a == tray.STARTUP or not a.startswith("--") for a in args)   # files only (or Windows starting it)
+    # Lyrelight is one: started again while it's open (a file opened in Explorer, the taskbar's list, the Start menu), the one
+    # that's open plays it in its window, also from the notification area
+    if (jump or plain) and tray.to_the_open_one(files, startup, jump=jump, playlist=playlist):
         return 0
-    # a Lyrelight waiting in the notification area brings its window back instead (with nothing asked of it but files)
-    if all(a == tray.STARTUP or not a.startswith("--") for a in args) and tray.hand_over(files, startup):
-        return 0
+    tray.claim()   # started for something else (the installer's --make-default): still the one the next start goes to
 
     from .mainwindow import MainWindow
 

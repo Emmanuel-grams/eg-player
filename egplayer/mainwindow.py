@@ -589,12 +589,12 @@ class MainWindow(QMainWindow):
         QApplication.setQuitOnLastWindowClosed(False)
         self.tray = tray.Tray(self)
         self._tray_keys()
-        self.tray.listen()                    # a click in the taskbar's list plays here
+        self.tray.listen(files or [])         # what another start is given plays here: Lyrelight is one
         self.taskbar.recent_changed()         # the list as it is now, a moment after starting
         QTimer.singleShot(4000, self._auto_update_check)
 
     def open_given(self, files: list[str]):
-        """Files Lyrelight was started with, or given by a second start while it waited in the notification area"""
+        """Files Lyrelight was started with, or given by another start (tray.py: Lyrelight is one)"""
         for f in files:
             if os.path.isfile(f) and f.lower().endswith(".egproj"):
                 self.open_project(f)

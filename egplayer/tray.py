@@ -3,16 +3,20 @@
 
 Closing the window with × (or Alt+F4) can keep Lyrelight running in the notification area: music and videos go on playing; a
 click on the icon brings the window back; its menu plays, pauses, skips and quits. File → Exit always quits. Started with Windows,
-Lyrelight begins in the notification area, minimized or in its window, as chosen. Started again while it waits in the notification
-area, that Lyrelight's window comes back (with the files it was given) instead of a second one; while its window shows, a second
-Lyrelight starts as it always has."""
+Lyrelight begins in the notification area, minimized or in its window, as chosen.
+
+Lyrelight is one: started again while it's open (a video or song opened in Explorer, an item of the taskbar's list, the Start
+menu), the open one plays what it was given in its window, which comes forward (back from the notification area too), and no
+second Lyrelight opens."""
 from __future__ import annotations
 
 import ctypes
 import hashlib
 import json
 import os
+import re
 import sys
+import time
 import winreg
 from pathlib import Path
 
@@ -77,29 +81,99 @@ def start_how(qs) -> str:
 
 
 # ------------------------------------------------------------------------------------------- a second start
-def _pipe(kind: str = "tray") -> str:
-    """This user's: another user on the PC has a Lyrelight of their own. kind: "tray", listened to while in the notification
-    area; "jump", the taskbar list's, listened to all the time."""
+def _pipe(kind: str = "open") -> str:
+    """This user's: another user on the PC has a Lyrelight of their own. kind: "open", the pipe the open Lyrelight listens to
+    all the time; "one", the name it holds while it's open (claim)."""
     who = f"{os.environ.get('USERDOMAIN', '')}\\{os.environ.get('USERNAME', '')}".lower()
     return f"{paths.APP_ID}-{kind}-{hashlib.sha1(who.encode('utf-8', 'replace')).hexdigest()[:12]}"
 
 
+_held: int | None = None   # the name that says a Lyrelight is open, held by this one (claim)
+
+
+def claim() -> bool:
+    """Whether this start is the one Lyrelight: the first to take the name, held until release (or the process ends). False:
+    another Lyrelight holds it, open or still starting."""
+    global _held
+    if _held:
+        return True
+    try:
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateMutexW.restype = ctypes.c_void_p
+        k.CreateMutexW.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p)
+        k.CloseHandle.argtypes = (ctypes.c_void_p,)
+        h = k.CreateMutexW(None, 0, "Local\\" + _pipe("one"))
+        if not h:
+            return True                 # can't tell: this start goes on as before
+        if ctypes.get_last_error() == 183:   # ERROR_ALREADY_EXISTS
+            k.CloseHandle(h)            # not kept, or the name would stay after the other one closes
+            return False
+        _held = h
+        return True
+    except (AttributeError, OSError):
+        return True
+
+
+def release():
+    """This Lyrelight is closing: the next start is the one"""
+    global _held
+    h, _held = _held, None
+    if h:
+        try:
+            k = ctypes.WinDLL("kernel32")
+            k.CloseHandle.argtypes = (ctypes.c_void_p,)
+            k.CloseHandle(h)
+        except (AttributeError, OSError):
+            pass
+
+
+def to_the_open_one(files: list[str], startup: bool = False, jump: bool = False, playlist: int = 0, wait: float = 15.0) -> bool:
+    """Lyrelight is one. True: a Lyrelight was open and takes these (this start ends). One that's still starting (several files
+    opened together in Explorer start Lyrelight once for each) is waited for, up to wait seconds, until it listens. False: none
+    there, and this start is the one now (claim); or the one there didn't answer in time: then a window of this start's own,
+    so what was opened still opens."""
+    if hand_over(files, startup, jump, playlist):
+        return True
+    end = time.monotonic() + wait
+    while not claim():
+        if time.monotonic() > end:
+            return False
+        time.sleep(.15)
+        if hand_over(files, startup, jump, playlist):
+            return True
+    return False
+
+
+def born() -> float:
+    """When this process was started (seconds since 1970): starts Explorer made together, for files opened together, are
+    milliseconds apart"""
+    try:
+        k = ctypes.windll.kernel32
+        k.GetCurrentProcess.restype = ctypes.c_void_p
+        t = [ctypes.c_ulonglong() for _ in range(4)]   # FILETIMEs: created, exited, kernel, user
+        if k.GetProcessTimes(ctypes.c_void_p(k.GetCurrentProcess()), *(ctypes.byref(x) for x in t)):
+            return t[0].value / 1e7 - 11644473600
+    except (AttributeError, OSError):
+        pass
+    return time.time()
+
+
 def hand_over(files: list[str], startup: bool = False, jump: bool = False, playlist: int = 0) -> bool:
-    """A Lyrelight waiting in the notification area takes over: its window comes back, with these files. True: it did. Only a
-    Lyrelight in the notification area listens, so with none there this costs nothing. With jump (an item of the taskbar's
-    list was clicked) a Lyrelight with its window open takes over too; playlist: the music playlist to play."""
+    """The open Lyrelight takes over: its window comes forward and plays these files. True: it did. jump: an item of the
+    taskbar's list was clicked (playlist: the music playlist to play)."""
     s = QLocalSocket()
-    s.connectToServer(_pipe("jump" if jump else "tray"))
+    s.connectToServer(_pipe())
     if not s.waitForConnected(400):
         return False
     try:
         ctypes.windll.user32.AllowSetForegroundWindow(-1)   # ASFW_ANY: the one there may bring its window to the front
     except (AttributeError, OSError):
         pass
-    s.write(json.dumps({"files": list(files), "startup": bool(startup), "jump": bool(jump), "playlist": int(playlist)}).encode("utf-8") + b"\n")
+    s.write(json.dumps({"files": list(files), "startup": bool(startup), "jump": bool(jump), "playlist": int(playlist),
+                        "born": born()}).encode("utf-8") + b"\n")
     s.flush()
     got = b""
-    while b"\n" not in got and s.waitForReadyRead(5000):
+    while b"\n" not in got and s.waitForReadyRead(15000):   # one still starting answers once its window is up
         got += bytes(s.readAll())
     s.disconnectFromServer()
     words = got.split(b"\n", 1)[0].split()
@@ -143,8 +217,10 @@ class Tray(QObject):
         self.menu: QMenu | None = None
         self._others: list[QWidget] = []     # the app's other windows, hidden with it
         self._server: QLocalServer | None = None
-        self._jump_server: QLocalServer | None = None
-        self._ending = False                 # Windows is signing out or shutting down: closing closes
+        self._given: list[tuple[list[str], float | None]] = []   # files from other starts and when each began, opened a moment later
+        self._given_timer = QTimer(self, singleShot=True, interval=500, timeout=self._open_given)
+        self._group: tuple[float | None, list[str], int] = (None, [], 0)   # the files opened last: when their starts began, how many
+        self._ending = False                # Windows is signing out or shutting down: closing closes
         self._tip = QTimer(self, interval=2000, timeout=self._update_tip)
         app = QApplication.instance()
         if app is not None and hasattr(app, "commitDataRequest"):
@@ -194,7 +270,6 @@ class Tray(QObject):
             x.hide()
         w.hide()
         self.in_tray = True
-        self._listen()
         self.update()
         w._update_awake()
         if tell and self.icon is not None and not w.qs.value(TOLD, False, type=bool):
@@ -230,13 +305,15 @@ class Tray(QObject):
         """The window shows again, by whatever way"""
         if self.in_tray:
             self.in_tray = False
-            self._stop_listening()
             self.update()
 
-    def listen(self):
-        """From the start: a click in the taskbar's list (taskbar.py) plays in this Lyrelight"""
-        if self._jump_server is None:
-            self._jump_server = self._serve(_pipe("jump"))
+    def listen(self, started_with: list[str] = ()):
+        """From the start, all the time: what another start is given (a file opened in Explorer, a click in the taskbar's
+        list) plays in this Lyrelight. started_with: the files this one was started with"""
+        claim()
+        self._group = (born(), list(started_with), 1) if started_with else (None, [], 0)
+        if self._server is None:
+            self._server = self._serve(_pipe())
 
     def quit(self):
         w = self.w
@@ -246,9 +323,8 @@ class Tray(QObject):
 
     def shutdown(self):
         self._stop_listening()
-        if self._jump_server is not None:
-            self._jump_server.close()
-            self._jump_server = None
+        release()
+        self._given_timer.stop()
         self._tip.stop()
         if self.icon is not None:
             self.icon.hide()
@@ -333,11 +409,7 @@ class Tray(QObject):
         if self.icon.toolTip() != tip:
             self.icon.setToolTip(tip)
 
-    # ---- a second start, while in the notification area
-    def _listen(self):
-        if self._server is None:
-            self._server = self._serve(_pipe())
-
+    # ---- another start
     def _serve(self, name: str) -> QLocalServer | None:
         srv = QLocalServer(self)
         srv.setSocketOptions(QLocalServer.UserAccessOption)
@@ -354,7 +426,7 @@ class Tray(QObject):
             self._server = None
 
     def _arrived(self, srv: QLocalServer):
-        while srv in (self._server, self._jump_server) and (c := srv.nextPendingConnection()) is not None:
+        while srv is self._server and (c := srv.nextPendingConnection()) is not None:
             c.setParent(self)   # the server goes as soon as the window shows; the answer still has to get there
             c.setProperty("got", b"")
             c.readyRead.connect(lambda c=c: self._read(c))
@@ -377,7 +449,10 @@ class Tray(QObject):
         files = [f for f in (msg.get("files") or []) if isinstance(f, str)] if isinstance(msg, dict) else []
         jump = isinstance(msg, dict) and bool(msg.get("jump"))
         playlist = msg.get("playlist") if isinstance(msg, dict) and isinstance(msg.get("playlist"), int) else 0
-        if isinstance(msg, dict) and msg.get("startup") and not jump:   # Windows starting it again: it's here already
+        began = msg.get("born") if isinstance(msg, dict) and isinstance(msg.get("born"), (int, float)) else None
+        if self.w._closing or self.w._updating:   # going: the other start opens a window of its own
+            c.write(b"no\n")
+        elif isinstance(msg, dict) and msg.get("startup") and not jump:   # Windows starting it again: it's here already
             c.write(b"ok\n")
         else:
             self.show_window()   # first, so the new start can put it in front (Windows lets that one, not this one)
@@ -385,6 +460,29 @@ class Tray(QObject):
             if jump:
                 QTimer.singleShot(0, lambda: self.w.open_jump(files, playlist))
             elif files:
-                QTimer.singleShot(0, lambda: self.w.open_given(files))
+                self._given.append((files, began))
+                self._given_timer.start()
         c.flush()
         c.waitForBytesWritten(1000)
+
+    def _open_given(self):
+        """Files from other starts. Several files opened together in Explorer start Lyrelight once for each, all in the same
+        moment; those starts get here one by one, in no order, over a second or two (or wait for this one to start, when it
+        was one of them). Starts begun within a second of each other are one opening: one list, in name order, opened again as
+        more of it comes. A file opened later is an opening of its own and plays instead."""
+        given, self._given = self._given, []
+        g_born, g_files, g_n = self._group
+        for files, began in given:
+            if began is not None and g_born is not None and abs(began - g_born) < 1.0:
+                g_files, g_n = g_files + files, g_n + 1
+            else:
+                g_born, g_files, g_n = began, list(files), 1
+        self._group = (g_born, g_files, g_n)
+        files = sorted(dict.fromkeys(g_files), key=_natural) if g_n > 1 else g_files
+        if files:
+            self.w.open_given(files)
+
+
+def _natural(path: str):
+    """Name order as Explorer shows it: 2 before 10"""
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", path.casefold())]

@@ -605,6 +605,12 @@ under Accessibility. Speed: slower, usual or quicker; smooth scrolling can be sw
   you choose from one. A file can't change where updates come from or where things are saved, and can't add folders on other
   computers.
 
+## One Lyrelight
+
+Lyrelight is one: opening a video or song in Explorer while Lyrelight is open, clicking an item of its taskbar list, or
+starting it again from the Start menu brings the open window forward (back from the notification area too) and plays what
+you opened there; no second Lyrelight opens. Several files opened together in Explorer become one list, in name order.
+
 ## In the notification area, and starting with Windows
 
 Both off until you switch them on, in *Settings → General*.
@@ -612,7 +618,7 @@ Both off until you switch them on, in *Settings → General*.
 - **Keep Lyrelight running in the notification area:** closing the window with × or `Alt+F4` hides it there, by the clock, and
   whatever plays goes on: songs, the queue, playlists, a video's sound. A click on the icon brings the window back (with the other
   Lyrelight windows that were open); its menu plays, pauses, goes to the next or the one before, and quits. *File → Exit* always
-  quits. Opening Lyrelight again, or a file with it, while it waits there brings that window back instead of a second Lyrelight.
+  quits. Opening Lyrelight again, or a file with it, while it waits there brings that window back with it.
 - **Start Lyrelight when you sign in to Windows:** in the notification area, minimized, or in its window, as you choose. It's
   listed with Windows' startup apps (*Settings → Apps → Startup*, Task Manager), where it can be switched off as well; uninstalling
   Lyrelight takes it away.
@@ -775,7 +781,7 @@ egplayer/
   segments.py      intros and credits, by chapters or audio fingerprints
   comfort.py       dimmed monitors, sleep timer, skip buttons, "still watching?", the kept queue
   mediakeys.py     Windows' media controls and media keys
-  tray.py          the icon in the notification area, starting with Windows, a second start handing over
+  tray.py          the icon in the notification area, starting with Windows, Lyrelight being one (another start hands over)
   music/loudness.py Studio's meters; shell/egmeter.h measures in the engine
   music/analyzer.py the analyzer's window; shell/egana.h its spectra in the engine
   music/compare.py versions compared, notes, the blind test; shell/egcmp.h plays them from memory
