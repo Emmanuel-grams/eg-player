@@ -2,9 +2,13 @@
 #   1. stamps the version into egplayer\version.py
 #   2. builds dist\Lyrelight\Lyrelight.exe (build.ps1)
 #   3. compiles releases\Lyrelight-Setup-<version>.exe with Inno Setup
-#   4. writes releases\latest.json (version, installer, SHA-256, notes) for the in-app updater
-#   5. when the update source is a GitHub repository: commits and pushes the code, tags it
-#      v<version> and publishes a GitHub Release with the Setup exe and latest.json attached
+#   4. signs it with Lyrelight's release key (releases\Lyrelight-Setup-<version>.exe.sig; tools\release_key.py):
+#      every Lyrelight installs an update only when this key signed it
+#   5. writes releases\latest.json (version, installer, SHA-256, signature, notes) for the in-app updater
+#   6. when the update source is a GitHub repository: commits and pushes the code, tags it
+#      v<version> and publishes a GitHub Release with the Setup exe, its .sig and latest.json attached
+#
+# Needs the release key on this PC: tools\release_key.py status says whether it's there (new makes it, once).
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File release.ps1 -Version 1.2.0 -Notes "What changed"
@@ -23,6 +27,11 @@ $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version must look like 1.2.0" }
 $tag = "v$Version"
+$py = "$root\.venv\Scripts\python.exe"
+if (-not (Test-Path $py)) { throw "Run setup.ps1 first." }
+# before anything is built: no release without the key that signs it
+& $py "$root\tools\release_key.py" status
+if ($LASTEXITCODE -ne 0) { throw "This PC can't sign releases (see above) - nothing was built" }
 
 function Find-Tool($name, $candidates) {
     $c = Get-Command $name -ErrorAction SilentlyContinue
@@ -93,8 +102,15 @@ New-Item -ItemType Directory -Force "$root\releases" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup compile failed" }
 $setup = "$root\releases\Lyrelight-Setup-$Version.exe"
 
-# ---- 4. update manifest
+# ---- 4. signature
+& $py "$root\tools\release_key.py" sign $setup $Version
+if ($LASTEXITCODE -ne 0) { throw "Signing the installer failed - see above" }
+$sigFile = "$setup.sig"
+$signature = Get-Content $sigFile -Raw -Encoding UTF8 | ConvertFrom-Json
+
+# ---- 5. update manifest
 $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+if ($signature.sha256 -ne $hash -or $signature.version -ne $Version) { throw "The signature doesn't fit the installer" }
 $size = (Get-Item $setup).Length
 $manifest = [ordered]@{
     version   = $Version
@@ -103,17 +119,22 @@ $manifest = [ordered]@{
     size      = $size
     date      = (Get-Date -Format "yyyy-MM-dd")
     notes     = $Notes
+    signature = $signature
 }
-$json = $manifest | ConvertTo-Json
+$json = $manifest | ConvertTo-Json -Depth 4
 [IO.File]::WriteAllText("$root\releases\latest.json", $json, (New-Object Text.UTF8Encoding($false)))
 
 $old = Get-ChildItem "$root\releases" -Filter "*-Setup-*.exe" |
     Where-Object { $_.Name -match '^(Lyrelight|EGPlayer)-Setup-(\d+\.\d+\.\d+)\.exe$' } |
     Sort-Object { [version]($_.Name -replace '^\w+-Setup-|\.exe$', '') } -Descending |
     Select-Object -Skip ([Math]::Max(1, $Keep))
-$old | ForEach-Object { Remove-Item $_.FullName; Write-Host "  removed old installer $($_.Name)" }
+$old | ForEach-Object {
+    Remove-Item $_.FullName
+    Remove-Item "$($_.FullName).sig" -ErrorAction SilentlyContinue
+    Write-Host "  removed old installer $($_.Name)"
+}
 
-# ---- 5. GitHub
+# ---- 6. GitHub
 if ($repo) {
     if ($useGit) {
         Write-Host "Pushing the code to GitHub..."
@@ -133,7 +154,8 @@ if ($repo) {
         # copies from before 1.5 look for the installer under the player's first name
         $first = Join-Path $env:TEMP "EGPlayer-Setup-$Version.exe"
         Copy-Item $setup $first -Force
-        $relArgs = @("release", "create", $tag, $setup, "$first#EGPlayer-Setup-$Version.exe (the same file, for updating from EG Player)",
+        $relArgs = @("release", "create", $tag, $setup, $sigFile,
+                     "$first#EGPlayer-Setup-$Version.exe (the same file, for updating from EG Player)",
                      "$root\releases\latest.json", "--repo", $repo,
                      "--title", "Lyrelight $Version", "--notes-file", $nf, "--latest")
         if ($useGit) { $relArgs += "--verify-tag" }
@@ -146,6 +168,7 @@ if ($repo) {
 Write-Host ""
 Write-Host ("Release {0} ready:" -f $Version)
 Write-Host ("  {0}  ({1:N1} MB)" -f $setup, ($size / 1MB))
+Write-Host ("  {0}  (signed with the {1} key)" -f $sigFile, $signature.key)
 Write-Host ("  {0}\releases\latest.json  (sha256 {1})" -f $root, $hash)
 if ($repo) {
     Write-Host "  https://github.com/$repo/releases/tag/$tag"

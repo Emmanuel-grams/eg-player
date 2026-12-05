@@ -8,7 +8,11 @@ An update source can be
                                (reads latest.json there, or picks the newest Lyrelight-Setup-*.exe)
 
 latest.json: {"version": "1.2.0", "installer": "Lyrelight-Setup-1.2.0.exe", "sha256": "...",
-              "notes": "What's new", "date": "2026-11-26", "size": 123456}
+              "notes": "What's new", "date": "2026-11-26", "size": 123456, "signature": {...}}
+
+Signed updates: an installer is run only when Lyrelight's release key signed it, for that version (signing.py). The
+signature comes from latest.json, or from <installer>.sig beside the installer (a GitHub release has it attached). Unsigned,
+or signed by another key, or for another installer or version: the download is deleted and nothing is installed.
 """
 from __future__ import annotations
 
@@ -27,7 +31,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
-from . import paths
+from . import paths, signing
 from .version import __version__
 
 # Releases carry the same installer under its first name too, for copies from before 1.5
@@ -54,6 +58,8 @@ class UpdateInfo:
     date: str = ""
     size: int = 0
     source: str = ""
+    signature: dict | None = None   # from latest.json
+    sig_location: str = ""          # or: URL or path of <installer>.sig
 
     @property
     def is_newer(self) -> bool:
@@ -100,8 +106,10 @@ def _from_manifest(data: dict, base: str, source: str) -> UpdateInfo:
         loc = urllib.parse.urljoin(base, inst)
     else:
         loc = inst if os.path.isabs(inst) else str(Path(base) / inst)
+    sig = data.get("signature")
     return UpdateInfo(ver, loc, str(data.get("sha256", "")).lower(), str(data.get("notes", "")),
-                      str(data.get("date", "")), int(data.get("size") or 0), source)
+                      str(data.get("date", "")), int(data.get("size") or 0), source,
+                      sig if isinstance(sig, dict) else None, loc + ".sig")
 
 
 def _check_github(repo: str) -> UpdateInfo:
@@ -131,8 +139,10 @@ def _check_github(repo: str) -> UpdateInfo:
             sha = str(json.loads(_fetch(man["browser_download_url"])).get("sha256", "")).lower()
         except (UpdateError, ValueError):
             pass
+    sig = next((a for a in assets if a.get("name", "").lower() == inst["name"].lower() + ".sig"), None)
     return UpdateInfo(version, inst["browser_download_url"], sha, rel.get("body") or "",
-                      (rel.get("published_at") or "")[:10], int(inst.get("size") or 0), f"GitHub · {repo}")
+                      (rel.get("published_at") or "")[:10], int(inst.get("size") or 0), f"GitHub · {repo}",
+                      sig_location=sig["browser_download_url"] if sig else "")
 
 
 def _check_url(url: str) -> UpdateInfo:
@@ -164,7 +174,7 @@ def _check_folder(folder: str) -> UpdateInfo:
     if not found:
         raise UpdateError(f"No Lyrelight-Setup-<version>.exe found in\n{p}")
     _, ver, f = max(found)
-    return UpdateInfo(ver, str(f), size=f.stat().st_size, source=str(p))
+    return UpdateInfo(ver, str(f), size=f.stat().st_size, source=str(p), sig_location=str(f) + ".sig")
 
 
 def check(source: str) -> UpdateInfo:
@@ -227,9 +237,39 @@ def download(info: UpdateInfo, progress=None, cancel: threading.Event | None = N
     if done < 1024 * 1024:
         part.unlink(missing_ok=True)
         raise UpdateError("The downloaded installer is unexpectedly small; aborting.")
+    try:
+        signed_by(info, h.hexdigest())
+    except UpdateError:
+        part.unlink(missing_ok=True)
+        raise
     dest.unlink(missing_ok=True)
     part.replace(dest)
     return dest
+
+
+def signed_by(info: UpdateInfo, sha256: str) -> str:
+    """The release key that signed this installer (sha256: worked out from the download itself); UpdateError when none of
+    Lyrelight's did"""
+    sig = info.signature
+    if sig is None and info.sig_location:
+        try:
+            if info.sig_location.lower().startswith(("http://", "https://")):
+                raw = _fetch(info.sig_location)
+            else:
+                raw = Path(info.sig_location).read_bytes() if os.path.isfile(info.sig_location) else b""
+            sig = json.loads(raw.decode("utf-8-sig")) if raw else None
+        except UpdateError as e:
+            if "answered 404" not in str(e):
+                raise UpdateError(f"Lyrelight {info.version} wasn't installed: its signature couldn't be fetched. "
+                                  f"{e}") from e
+        except (OSError, ValueError, UnicodeDecodeError):
+            sig = {"signature": "?"}    # there, but not a signature: refused below as a damaged one
+    try:
+        return signing.check(sig, info.version, sha256)
+    except signing.SignatureError as e:
+        raise UpdateError(f"Lyrelight {info.version} wasn't installed: {e}, so it may not come from Lyrelight's maker. "
+                          f"Updates are installed only when Lyrelight's release key signed them. The download was "
+                          f"deleted; nothing was changed.") from e
 
 
 # ---------------------------------------------------------------------------------------- install

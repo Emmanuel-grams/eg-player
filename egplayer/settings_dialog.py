@@ -385,8 +385,9 @@ class SettingsDialog(QDialog, AccessPages, Form):
                            "always quits.")
         keep.setEnabled(tray.Tray.available())
         self._title("Updates", "New versions come from Lyrelight's releases on GitHub. When one is found, “Update to …” "
-                               "shows at the bottom right: one click downloads it, checks it and installs it, and Lyrelight "
-                               "opens again as the new version.")
+                               "shows at the bottom right: one click downloads it, checks that Lyrelight's release key signed "
+                               "it, installs it, and Lyrelight opens again as the new version. An update that isn't signed is "
+                               "never installed.")
         self._check("updates", "Look for a new version when Lyrelight starts", "Nothing is installed without asking you.")
         self._button(("Look for updates now…", w.check_updates))
         self._title("Above other windows", "Full screen isn't affected; the mini player is always on top.")

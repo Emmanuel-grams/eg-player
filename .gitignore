@@ -17,3 +17,7 @@ build/
 dist/
 releases/
 installer/assoc.iss
+
+# Lyrelight's release keys: never in the project or on GitHub (tools/release_key.py)
+*.lrkey
+release.key

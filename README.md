@@ -118,7 +118,7 @@ your preferences.
 The status bar shows **v1.x.y · Check for updates** at the bottom right. Lyrelight also checks quietly
 each time it starts. When a newer version exists, the button turns orange and reads
 **↑ Update to x.y.z**. One click is all it takes: Lyrelight downloads the new installer from GitHub,
-verifies it (SHA-256), installs it, and closes and starts again as the new version by itself. The update
+checks that Lyrelight's release key signed it, installs it, and closes and starts again as the new version by itself. The update
 window shows how far the download is and can cancel it. *Help → Check for updates…* opens the same
 window to look for a new version; there, **Download and install** does the same.
 
@@ -132,7 +132,27 @@ installed gets them. The **update source** can be changed in that dialog:
 | A folder (local or network share) | `D:\Claude Code\EG-Videoplayer\releases`, or any folder `release.ps1` wrote |
 | A URL to a manifest | `https://example.com/lyrelight/latest.json` |
 
-Lyrelight isn't code-signed, so security software treats each new version as an unknown program:
+### Signed updates
+
+Lyrelight installs an update only when **Lyrelight's release key** signed it. The key's private half is kept on the
+maker's PC and in their backup, never on GitHub; every Lyrelight carries the public halves (`egplayer\update_keys.py`).
+`release.ps1` signs each installer as it's made: the signature covers the version and the installer's SHA-256, and goes
+beside it as `Lyrelight-Setup-<ver>.exe.sig` and into `latest.json`. Before installing, Lyrelight works out the SHA-256 of
+what it downloaded and checks the signature against it, the version offered and its keys. Unsigned, signed by another
+key, for another installer or for another version: the download is deleted and nothing is installed, so someone who
+could publish on the GitHub page still couldn't make Lyrelight install anything, nor pass an old version off as new.
+
+There are two keys: **main**, which signs every release, and **emergency**, kept only in the backup for if the main
+one is lost. Both use ECDSA P-256 with SHA-256, done by Windows itself. Copies from before 2.5.3 don't check signatures:
+their next update is installed as before, and from then on every update is checked. An installer you run yourself isn't
+checked by Lyrelight; Windows and your antivirus judge it as before.
+
+`tools\release_key.py` looks after the key: `new` makes both keys once (with a backup locked by a passphrase), `status`
+says whether this PC can sign, `restore` brings a key from the backup to a new PC (or the emergency key in place of the
+main one). The README.txt in the backup folder says the same.
+
+Lyrelight isn't code-signed with a certificate Windows knows (the release key above is Lyrelight's own), so security
+software treats each new version as an unknown program:
 
 - **Antivirus may hold the installer back.** Avast's CyberCapture, for example, blocks new unsigned
   programs downloaded from the internet until it has analysed them. The update dialog then says the
@@ -152,11 +172,13 @@ powershell -ExecutionPolicy Bypass -File release.ps1 -Version 1.2.0 -Notes "What
 This one command:
 
 1. stamps the version into `egplayer\version.py` and builds `dist\Lyrelight\Lyrelight.exe`;
-2. compiles `releases\Lyrelight-Setup-1.2.0.exe` with Inno Setup and writes `releases\latest.json`
-   (version, SHA-256, notes), keeping the newest two installers;
+2. compiles `releases\Lyrelight-Setup-1.2.0.exe` with Inno Setup, signs it with the release key
+   (`Lyrelight-Setup-1.2.0.exe.sig`) and writes `releases\latest.json` (version, SHA-256, signature, notes), keeping
+   the newest two installers;
 3. commits and pushes the code, tags it `v1.2.0`, and publishes a GitHub Release with the installer
-   attached. The notes become the release notes shown in the update dialog.
+   and its signature attached. The notes become the release notes shown in the update dialog.
 
+It builds nothing unless this PC holds the release key (`tools\release_key.py status`).
 Every installed copy offers the update the next time it starts. Publishing needs the GitHub CLI
 signed in (`gh auth login --web`) with push access to the repository. Add `-LocalOnly` to build into
 `releases\` without publishing anything.
